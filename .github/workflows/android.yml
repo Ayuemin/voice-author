@@ -61,7 +61,7 @@ jobs:
       - name: Prepare synthetic speech and pinned native model
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq espeak-ng
+          sudo apt-get install -y -qq espeak-ng ffmpeg
           python3 ci/prepare-native-test.py
           sudo chmod 666 /dev/kvm
       - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
