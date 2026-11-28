@@ -89,6 +89,12 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
         val value = field.text.substring(0, line) + prefix + field.text.substring(line)
         update(TextFieldValue(value, TextRange(field.selection.end + prefix.length)), true)
     }
+    LaunchedEffect(vm.editorReset) {
+        // Canonical text changed under a stale editor buffer: drop it instead of overwriting the document.
+        field = TextFieldValue(canonical, TextRange(canonical.length))
+        actions.selection = field.selection
+        revealed = canonical.length; targetStart = -1; animating = false; contact = false
+    }
     LaunchedEffect(canonical) {
         if (field.text != canonical && field.composition == null) {
             val atEnd = field.selection.collapsed && field.selection.end == field.text.length

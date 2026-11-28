@@ -40,6 +40,12 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
     var modelProgress by mutableLongStateOf(0); private set
     var connectionStatus by mutableStateOf(""); private set
     var recordingStarted by mutableLongStateOf(0); private set
+    /** Bumped when the editor must drop a stale buffer and re-read the canonical document. */
+    var editorReset by mutableIntStateOf(0); private set
+    /** Export snapshot survives Activity recreation; null means "nothing pending". */
+    var exportPending by mutableStateOf<String?>(null); private set
+    fun prepareExport(plain: Boolean) { exportPending = exportText(plain) }
+    fun consumeExport(): String? = exportPending.also { exportPending = null }
     val text: String get() { tick; return current?.document?.text.orEmpty() }
     val isRecording: Boolean get() = capture != SpeechState.STOPPED
     private var captureBook: Notebook? = null
@@ -124,8 +130,12 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
     fun manualEdit(previousVisible: String, value: String) {
         val book = current ?: return
         val canonical = book.document.text
-        val unseenTail = if (canonical.startsWith(previousVisible)) canonical.substring(previousVisible.length) else ""
-        val next = value + unseenTail
+        val next = ManualEdit.apply(previousVisible, value, canonical) ?: run {
+            // Never overwrite canonical text with a stale editor buffer: refuse and re-sync the field.
+            editorReset++
+            error = "Текст изменился во время ввода (диктовка или коррекция). Правка не применена, чтобы не потерять текст; поле обновлено."
+            return
+        }
         if (next == canonical) return
         undo.addLast(book.document.segments.toList()); if (undo.size > 100) undo.removeFirst(); redo.clear()
         book.document.edit(next)

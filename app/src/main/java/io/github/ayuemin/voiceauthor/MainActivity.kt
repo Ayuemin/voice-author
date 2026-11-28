@@ -84,7 +84,6 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
     var confirm by remember { mutableStateOf("") }
     var rename by remember { mutableStateOf("") }
     var selectedCorrection by remember { mutableStateOf<TextRange?>(null) }
-    var exportSnapshot by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val editor = remember(vm.current?.id) { EditorActions() }
@@ -99,10 +98,18 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
         if (uri != null) try { val input = context.contentResolver.openInputStream(uri); if (input == null) vm.error = "Файл недоступен" else vm.installModel(input) } catch (_: Exception) { vm.error = "Не удалось открыть пакет" }
     }
     val markdown = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { uri ->
-        if (uri != null) scope.launch { try { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(exportSnapshot.toByteArray(Charsets.UTF_8)) } }; vm.error = "Markdown экспортирован" } catch (_: Exception) { vm.error = "Не удалось записать файл; документ не изменён" } }
+        val snapshot = vm.consumeExport()
+        if (uri != null) scope.launch {
+            if (snapshot == null) { vm.error = "Экспорт отменён: снимок текста потерян при пересоздании экрана. Повтори экспорт."; return@launch }
+            try { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(snapshot.toByteArray(Charsets.UTF_8)) } }; vm.error = "Markdown экспортирован" } catch (_: Exception) { vm.error = "Не удалось записать файл; документ не изменён" }
+        }
     }
     val plain = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        if (uri != null) scope.launch { try { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(exportSnapshot.toByteArray(Charsets.UTF_8)) } }; vm.error = "TXT экспортирован" } catch (_: Exception) { vm.error = "Не удалось записать файл; документ не изменён" } }
+        val snapshot = vm.consumeExport()
+        if (uri != null) scope.launch {
+            if (snapshot == null) { vm.error = "Экспорт отменён: снимок текста потерян при пересоздании экрана. Повтори экспорт."; return@launch }
+            try { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(snapshot.toByteArray(Charsets.UTF_8)) } }; vm.error = "TXT экспортирован" } catch (_: Exception) { vm.error = "Не удалось записать файл; документ не изменён" }
+        }
     }
     BackHandler(enabled = edge > 0 || vm.panel.isNotEmpty() || vm.current != null) {
         when { edge > 0 -> edge--; vm.panel.isNotEmpty() -> vm.panel = ""; vm.reading -> vm.reading = false; else -> vm.library() }
@@ -202,8 +209,8 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                 "export" -> {
                     Text("Экспорт не содержит статусов, ключей, истории и служебных ID.")
                     Toggle("Сохранять авторские пометки", vm.preferences.includeNotes) { vm.savePreferences(vm.preferences.copy(includeNotes = it)) }
-                    Button(onClick = { exportSnapshot = vm.exportText(); markdown.launch("${vm.current?.title ?: "document"}.md") }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить Markdown") }
-                    OutlinedButton(onClick = { exportSnapshot = vm.exportText(true); plain.launch("${vm.current?.title ?: "document"}.txt") }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить TXT") }
+                    Button(onClick = { vm.prepareExport(false); markdown.launch("${vm.current?.title ?: "document"}.md") }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить Markdown") }
+                    OutlinedButton(onClick = { vm.prepareExport(true); plain.launch("${vm.current?.title ?: "document"}.txt") }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить TXT") }
                     TextButton(onClick = { clipboard.setText(AnnotatedString(vm.exportText())); vm.error = "Текст скопирован" }) { Text("Копировать Markdown") }
                     TextButton(onClick = { clipboard.setText(AnnotatedString(vm.exportText(true))); vm.error = "Текст скопирован" }) { Text("Копировать TXT") }
                     TextButton(onClick = { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_TEXT, vm.exportText()), "Поделиться текстом")) }) { Text("Поделиться через Android") }
