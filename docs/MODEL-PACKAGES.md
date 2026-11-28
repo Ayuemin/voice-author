@@ -24,6 +24,7 @@ ZIP root: `manifest.json` and `model/` containing a complete compatible Vosk Kal
   "modelId": "custom-ru-model",
   "adapterId": "vosk",
   "architecture": "vosk-kaldi",
+  "runtimeVersion": "0.3.75",
   "version": "1",
   "displayName": "Custom Russian model",
   "language": "ru-RU",

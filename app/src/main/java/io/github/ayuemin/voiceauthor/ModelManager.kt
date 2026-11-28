@@ -26,7 +26,7 @@ class ModelManager(private val root: File, private val probe: (File) -> Unit = {
         val archive = File(root, ".incoming-${UUID.randomUUID()}.zip")
         try {
             input.use { stream -> archive.outputStream().use { output -> copyLimited(stream, MAX_ARCHIVE, onProgress) { bytes, count -> output.write(bytes, 0, count) } } }
-            return importArchive(archive, false)
+            return importArchive(archive, archive.length() == 46236750L && hash(archive).equals(CATALOGUE_SHA, true))
         } finally { archive.delete() }
     }
     fun installCatalogue(onProgress: (Long) -> Unit = {}): InstalledModel = download(CATALOGUE_URL, CATALOGUE_SHA, true, onProgress)
@@ -51,7 +51,7 @@ class ModelManager(private val root: File, private val probe: (File) -> Unit = {
             checkCancelled()
             require(hash(archive).equals(sha256, true)) { "SHA-256 не совпал; модель не установлена" }
             if (catalogue) require(archive.length() == 46236750L)
-            return importArchive(archive, catalogue)
+            return importArchive(archive, catalogue || (archive.length() == 46236750L && sha256.equals(CATALOGUE_SHA, true)))
         } finally { active = null; archive.delete() }
     }
     private fun importArchive(archive: File, catalogue: Boolean): InstalledModel {
@@ -106,6 +106,7 @@ class ModelManager(private val root: File, private val probe: (File) -> Unit = {
     }
     private fun validate(json: JSONObject, model: File) {
         require(json.getInt("schemaVersion") == 1 && json.getString("adapterId") == "vosk" && json.getString("architecture") == "vosk-kaldi") { "Неподдерживаемая архитектура; нужно обновление APK, не произвольный ONNX/GGUF" }
+        require(json.getString("runtimeVersion") == "0.3.75") { "Несовместимая версия Vosk runtime" }
         require(validId(json.getString("modelId"))) { "Неверный modelId" }
         require(json.getInt("sampleRate") == 16000) { "В этой версии поддерживается PCM mono 16 kHz" }
         require(json.getString("license").isNotBlank() && json.getString("displayName").length in 1..120)
@@ -136,7 +137,7 @@ class ModelManager(private val root: File, private val probe: (File) -> Unit = {
         require(("graph/HCLr.fst" in declared && "graph/Gr.fst" in declared) || ("graph/HCLG.fst" in declared && "graph/words.txt" in declared)) { "Нет совместимого decoder graph" }
     }
     private fun catalogueManifest(model: File): JSONObject = JSONObject().apply {
-        put("schemaVersion", 1); put("modelId", "vosk-small-ru-0-22"); put("adapterId", "vosk"); put("architecture", "vosk-kaldi")
+        put("schemaVersion", 1); put("modelId", "vosk-small-ru-0-22"); put("adapterId", "vosk"); put("architecture", "vosk-kaldi"); put("runtimeVersion", "0.3.75")
         put("displayName", "Vosk small RU 0.22"); put("version", "0.22"); put("language", "ru-RU"); put("sampleRate", 16000); put("license", "Apache-2.0")
         put("provenance", CATALOGUE_URL); put("archiveSha256", CATALOGUE_SHA)
         put("files", JSONArray().apply { model.walkTopDown().filter { it.isFile }.forEach { file -> put(JSONObject().put("path", file.relativeTo(model).invariantSeparatorsPath).put("size", file.length()).put("sha256", hash(file))) } })
