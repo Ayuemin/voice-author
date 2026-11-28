@@ -11,11 +11,11 @@ import org.junit.runner.RunWith
 class EditorFlowTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     @Test fun createEditSaveReadAndReturnToLibrary() {
-        compose.onNodeWithText("Новый документ").performClick()
+        compose.onNodeWithTag("new-document").performClick()
         compose.onNodeWithTag("editor").performTextInput("## Ручной заголовок\nПрога оказалась толковой.")
         compose.waitUntil(10000) { compose.onAllNodesWithText("Сохранено").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Библиотека").performClick()
-        compose.onNodeWithText("Новый документ").assertExists()
+        compose.onNodeWithTag("document-row-0").assertExists()
         compose.onNodeWithTag("document-row-0").performClick()
         compose.onNodeWithTag("editor").assertTextContains("Прога оказалась толковой.")
         compose.onNodeWithContentDescription("Чтение").performClick()
