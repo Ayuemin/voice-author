@@ -1,0 +1,40 @@
+package io.github.ayuemin.voiceauthor
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+@RunWith(AndroidJUnit4::class)
+class CaptureLifecycleTest {
+    @Test fun realMicrophoneStartsAndStopsWithoutBackgroundCapture() {
+        val i = InstrumentationRegistry.getInstrumentation()
+        val context = i.targetContext
+        i.uiAutomation.executeShellCommand("pm grant ${context.packageName} android.permission.RECORD_AUDIO").close()
+        val root = File(context.cacheDir, "capture-test-model")
+        fun copy(path: String, target: File) {
+            val children = i.context.assets.list(path).orEmpty()
+            if (children.isNotEmpty()) { target.mkdirs(); children.forEach { copy("$path/$it", File(target, it)) } }
+            else { target.parentFile?.mkdirs(); i.context.assets.open(path).use { input -> target.outputStream().use { input.copyTo(it) } } }
+        }
+        copy("test-model", root)
+        val started = CountDownLatch(1)
+        val stopped = CountDownLatch(1)
+        var error = ""
+        val controller = SpeechController(context, {}, { _, _, _ -> }, { state ->
+            if (state == SpeechState.RECORDING) started.countDown()
+            if (state == SpeechState.STOPPED) stopped.countDown()
+        }, { error = it })
+        try {
+            i.runOnMainSync { controller.startLocal(root, false, false) }
+            assertTrue("Microphone did not start: $error", started.await(20, TimeUnit.SECONDS))
+            i.runOnMainSync { controller.stop() }
+            assertTrue("Microphone did not stop: $error", stopped.await(10, TimeUnit.SECONDS))
+            assertFalse(controller.busy)
+        } finally { i.runOnMainSync { controller.close() } }
+    }
+}

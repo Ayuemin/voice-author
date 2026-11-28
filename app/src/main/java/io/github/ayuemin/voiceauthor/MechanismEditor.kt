@@ -1,0 +1,191 @@
+package io.github.ayuemin.voiceauthor
+
+import android.icu.text.BreakIterator
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.*
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.Locale
+
+class EditorActions {
+    var selection = TextRange.Zero
+    var wrap: (String, String) -> Unit = { _, _ -> }
+    var prefix: (String) -> Unit = {}
+}
+
+data class StrikeSample(val offset: Int, val end: Int, val reveal: Int, val targetX: Float, val targetY: Float, val headX: Float, val headY: Float, val frame: Long)
+/** In-memory numeric debug evidence; no text, keys, disk or telemetry. */
+object MechanismAudit {
+    private val samples = ArrayDeque<StrikeSample>()
+    private var lastFrame = -1L
+    @Synchronized fun record(sample: StrikeSample) { if (sample.frame != lastFrame) { lastFrame = sample.frame; samples.addLast(sample); if (samples.size > 4000) samples.removeFirst() } }
+    @Synchronized fun snapshot(): List<StrikeSample> = samples.toList()
+    @Synchronized fun clear() { samples.clear(); lastFrame = -1L }
+}
+
+@Composable
+fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modifier = Modifier) {
+    val canonical = vm.text
+    val p = vm.preferences
+    val animationEnabled = p.animation && android.animation.ValueAnimator.areAnimatorsEnabled()
+    var field by remember(vm.current?.id) { mutableStateOf(TextFieldValue(canonical, TextRange(canonical.length))) }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var revealed by remember { mutableIntStateOf(canonical.length) }
+    var targetStart by remember { mutableIntStateOf(-1) }
+    var targetEnd by remember { mutableIntStateOf(-1) }
+    var contact by remember { mutableStateOf(false) }
+    var contactFrame by remember { mutableLongStateOf(0) }
+    var animating by remember { mutableStateOf(false) }
+    var observed by remember { mutableStateOf(canonical) }
+    var follow by remember { mutableStateOf(true) }
+    var automaticScroll by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    val ink = MaterialTheme.colorScheme.onBackground
+    val accent = MaterialTheme.colorScheme.primary
+    val draft = MaterialTheme.colorScheme.onSurfaceVariant
+    val carriage = MaterialTheme.colorScheme.surfaceVariant
+    val rail = MaterialTheme.colorScheme.outline
+    val textStyle = TextStyle(color = ink, fontSize = p.fontSize.sp, lineHeight = (p.fontSize * p.lineHeight).sp,
+        fontFamily = when (p.font) { "sans" -> FontFamily.SansSerif; "mono" -> FontFamily.Monospace; else -> FontFamily.Serif })
+
+    fun update(next: TextFieldValue, fast: Boolean = false) {
+        val old = field
+        if (next.text != old.text) {
+            if (fast || !next.text.startsWith(old.text) || next.text.length - old.text.length > 80 || next.composition != null) {
+                revealed = next.text.length; targetStart = -1; animating = false
+            }
+            vm.manualEdit(old.text, next.text)
+        }
+        field = next
+        actions.selection = next.selection
+    }
+    actions.selection = field.selection
+    actions.wrap = { before, after ->
+        val a = field.selection.min; val b = field.selection.max
+        val value = field.text.replaceRange(a, b, before + field.text.substring(a, b) + after)
+        update(TextFieldValue(value, TextRange(a + before.length, b + before.length)), true)
+    }
+    actions.prefix = { prefix ->
+        val line = field.text.lastIndexOf('\n', (field.selection.min - 1).coerceAtLeast(-1)) + 1
+        val value = field.text.substring(0, line) + prefix + field.text.substring(line)
+        update(TextFieldValue(value, TextRange(field.selection.end + prefix.length)), true)
+    }
+    LaunchedEffect(canonical) {
+        if (field.text != canonical && field.composition == null) {
+            val atEnd = field.selection.collapsed && field.selection.end == field.text.length
+            field = TextFieldValue(canonical, if (atEnd && follow) TextRange(canonical.length) else TextRange(field.selection.start.coerceIn(0, canonical.length), field.selection.end.coerceIn(0, canonical.length)))
+            actions.selection = field.selection
+        }
+    }
+    LaunchedEffect(canonical, animationEnabled, field.composition != null, follow) {
+        val appended = canonical.startsWith(observed) && canonical.length >= observed.length
+        observed = canonical
+        if (!animationEnabled || !appended || field.composition != null || !follow) {
+            revealed = canonical.length; targetStart = -1; animating = false; contact = false
+            return@LaunchedEffect
+        }
+        if (revealed >= canonical.length) return@LaunchedEffect
+        animating = true
+        val iterator = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(canonical) }
+        var start = revealed.coerceIn(0, canonical.length)
+        while (start < canonical.length) {
+            val end = iterator.following(start).takeIf { it != BreakIterator.DONE } ?: canonical.length
+            val whitespace = canonical.substring(start, end).all { it.isWhitespace() }
+            targetStart = start; targetEnd = end; contact = false
+            val remaining = canonical.length - start
+            // At most ~2 seconds of ordinary phrase backlog, bounded by actual frames.
+            kotlinx.coroutines.delay((2000L / remaining.coerceAtLeast(1)).coerceIn(16L, 70L))
+            withFrameNanos { frame -> contact = !whitespace; contactFrame = frame; revealed = end }
+            withFrameNanos { }
+            contact = false
+            start = end
+        }
+        animating = false
+    }
+    LaunchedEffect(scroll) {
+        var previous = scroll.value
+        snapshotFlow { scroll.value }.collect { value ->
+            if (scroll.isScrollInProgress && !automaticScroll && value < previous) follow = false
+            previous = value
+        }
+    }
+    LaunchedEffect(canonical, revealed, follow) {
+        if (follow && field.selection.end == canonical.length) {
+            automaticScroll = true
+            try { scroll.scrollTo(scroll.maxValue) } finally { automaticScroll = false }
+        }
+    }
+    Column(modifier) {
+        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 24.dp, vertical = 12.dp)) {
+            BasicTextField(
+                value = field, onValueChange = { update(it) }, textStyle = textStyle,
+                cursorBrush = SolidColor(if (animating) Color.Transparent else accent),
+                visualTransformation = VisualTransformation { original ->
+                    val annotated = AnnotatedString.Builder(original.text)
+                    var offset = 0
+                    vm.current?.document?.segments?.forEach { segment ->
+                        val end = minOf(original.length, offset + segment.text.length)
+                        if (segment.origin == "speech" && !segment.processed && offset < end) annotated.addStyle(SpanStyle(color = draft, textDecoration = TextDecoration.Underline), offset, end)
+                        offset += segment.text.length
+                    }
+                    if (animationEnabled && animating && field.composition == null && revealed < original.length) annotated.addStyle(SpanStyle(color = Color.Transparent, textDecoration = TextDecoration.None), revealed.coerceAtLeast(0), original.length)
+                    TransformedText(annotated.toAnnotatedString(), OffsetMapping.Identity)
+                },
+                onTextLayout = { layout = it },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 64.dp).testTag("editor").semantics { contentDescription = "Markdown-редактор" }.drawWithContent {
+                    drawContent()
+                    val result = layout
+                    if (animationEnabled && follow && targetStart >= 0 && result != null && targetStart < result.layoutInput.text.length && (animating || vm.isRecording)) {
+                        val box = result.getBoundingBox(targetStart)
+                        var left = box.left; var right = box.right
+                        for (index in targetStart + 1 until minOf(targetEnd, result.layoutInput.text.length)) {
+                            val extra = result.getBoundingBox(index); left = minOf(left, extra.left); right = maxOf(right, extra.right)
+                        }
+                        val x = (left + right) / 2f
+                        val y = box.center.y
+                        val line = result.getLineForOffset(targetStart)
+                        val bottom = result.getLineBottom(line)
+                        val railY = bottom + 20.dp.toPx()
+                        val carY = bottom + 14.dp.toPx()
+                        drawLine(rail, Offset(0f, railY), Offset(size.width, railY), 0.65.dp.toPx())
+                        drawRoundRect(carriage, Offset(x - 16.dp.toPx(), carY), Size(32.dp.toPx(), 11.dp.toPx()), CornerRadius(3.dp.toPx()))
+                        // Original matte botanical ornament: three restrained leaves.
+                        for (leaf in -1..1) {
+                            val cx = x + leaf * 7.dp.toPx()
+                            drawOval(rail.copy(alpha = .65f), Offset(cx - 1.4.dp.toPx(), carY + 5.dp.toPx()), Size(3.dp.toPx(), 1.7.dp.toPx()), style = Stroke(.5.dp.toPx()))
+                        }
+                        val headY = if (contact) y else bottom + 4.dp.toPx()
+                        drawLine(rail, Offset(x, carY + 2.dp.toPx()), Offset(x, headY), .7.dp.toPx(), StrokeCap.Round)
+                        drawRoundRect(rail, Offset(x - 2.dp.toPx(), headY - 1.dp.toPx()), Size(4.dp.toPx(), 2.dp.toPx()), CornerRadius(.7.dp.toPx()))
+                        if (contact) MechanismAudit.record(StrikeSample(targetStart, targetEnd, revealed, x, y, x, headY, contactFrame))
+                    }
+                },
+                decorationBox = { inner ->
+                    if (field.text.isEmpty()) Text("Начни диктовать или писать…", style = textStyle.copy(color = draft.copy(alpha = .65f)))
+                    inner()
+                }
+            )
+        }
+        if (!follow) TextButton(onClick = { follow = true; field = field.copy(selection = TextRange(field.text.length)) }, modifier = Modifier.fillMaxWidth()) { Text("↓ К текущей строке") }
+        if (animating && canonical.length - revealed > 60) Text("Очередь печати: ${canonical.length - revealed}. Текст уже сохранён.", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 24.dp))
+    }
+}

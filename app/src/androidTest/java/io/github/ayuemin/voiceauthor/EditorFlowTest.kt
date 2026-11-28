@@ -11,6 +11,7 @@ import org.junit.runner.RunWith
 class EditorFlowTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
     @Test fun createEditSaveReadAndReturnToLibrary() {
+        compose.waitUntil(10000) { !compose.activity.author.loading }
         compose.onNodeWithTag("new-document").performClick()
         compose.onNodeWithTag("editor").performTextInput("## Ручной заголовок\nПрога оказалась толковой.")
         compose.waitUntil(10000) { compose.onAllNodesWithText("Сохранено").fetchSemanticsNodes().isNotEmpty() }

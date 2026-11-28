@@ -55,6 +55,8 @@ class Document {
         }
     }
 
+    fun isolateSelection(start: Int, end: Int): List<Segment> = emptyList()
+
     fun correctionSnapshot(): List<Segment> = segments.filter { it.origin == "speech" && !it.processed && it.text.isNotBlank() }.toList()
 
     fun applyCorrections(targets: List<Segment>, replacements: Map<String, String>) {

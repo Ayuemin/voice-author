@@ -9,6 +9,8 @@ import java.util.UUID
 data class Version(val segments: List<Segment>, val reason: String, val createdAt: Long = System.currentTimeMillis())
 class Notebook(val id: String = UUID.randomUUID().toString(), var title: String = "Новый документ", val document: Document = Document()) {
     val history = mutableListOf<Version>()
+    val suggestions = mutableListOf<TextSuggestion>()
+    var requestState = "idle"
     var updatedAt = System.currentTimeMillis()
     var revision = 0L
     fun checkpoint(reason: String) {
