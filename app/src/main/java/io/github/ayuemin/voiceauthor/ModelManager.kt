@@ -124,7 +124,7 @@ class ModelManager(private val root: File, private val probe: (File) -> Unit = {
             require(hash(file).equals(entry.getString("sha256"), true)) { "Повреждён файл: $path" }
             if (file.extension == "conf") {
                 require(file.length() < 65536)
-                val config = file.readText()
+                val config = file.readLines().map { it.substringBefore('#') }.joinToString("\n")
                 require('|' !in config && !config.contains("../") && !Regex("=\\s*/").containsMatchIn(config)) { "Небезопасный config" }
                 val rate = Regex("sample-frequency\\s*=\\s*(\\d+)").find(config)?.groupValues?.get(1)
                 require(rate == null || rate == "16000") { "Несовместимая частота модели" }

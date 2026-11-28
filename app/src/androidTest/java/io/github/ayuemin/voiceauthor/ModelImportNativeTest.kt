@@ -14,6 +14,10 @@ import java.util.zip.ZipOutputStream
 
 @RunWith(AndroidJUnit4::class)
 class ModelImportNativeTest {
+    private fun managerRaw(context: android.content.Context, input: java.io.InputStream): InstalledModel {
+        val root = File(context.cacheDir, "catalogue-native-import")
+        try { return ModelManager(root).importPackage(input) } finally { root.deleteRecursively() }
+    }
     @Test fun realCompatibleRussianPackageImportsAndRunsWithoutRebuildingApk() {
         val i = InstrumentationRegistry.getInstrumentation()
         val assets = i.context.assets
@@ -22,7 +26,9 @@ class ModelImportNativeTest {
         val files = mutableListOf<String>()
         fun list(path: String) { val children = assets.list("test-model/$path").orEmpty(); if (children.isEmpty()) files += path else children.forEach { list(if (path.isEmpty()) it else "$path/$it") } }
         list("")
-        val manifest = JSONObject().put("schemaVersion", 1).put("modelId", "test-ru022").put("adapterId", "vosk").put("architecture", "vosk-kaldi").put("version", "0.22").put("displayName", "Synthetic import test RU 0.22").put("language", "ru-RU").put("sampleRate", 16000).put("license", "Apache-2.0")
+        val raw = managerRaw(i.targetContext, assets.open("catalogue.zip"))
+        assertEquals("vosk-small-ru-0-22", raw.id)
+        val manifest = JSONObject().put("schemaVersion", 1).put("modelId", "test-ru022").put("adapterId", "vosk").put("architecture", "vosk-kaldi").put("version", "0.22").put("displayName", "Synthetic import test RU 0.22").put("language", "ru-RU").put("sampleRate", 16000).put("runtimeVersion", "0.3.75").put("license", "Apache-2.0")
         manifest.put("files", JSONArray().apply { files.forEach { path ->
             val digest = MessageDigest.getInstance("SHA-256")
             var size = 0L

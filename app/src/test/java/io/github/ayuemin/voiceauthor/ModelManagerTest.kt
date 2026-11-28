@@ -16,10 +16,10 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class) @Config(sdk = [35])
 class ModelManagerTest {
-    private fun fixture(): ByteArray {
+    fun fixture(runtime: String = "0.3.75"): ByteArray {
         val files = listOf("am/final.mdl", "conf/model.conf", "conf/mfcc.conf", "graph/HCLr.fst", "graph/Gr.fst", "graph/phones/word_boundary.int")
         val bytes = "synthetic-model-test".toByteArray()
-        val manifest = JSONObject().put("schemaVersion", 1).put("modelId", "synthetic-ru").put("adapterId", "vosk").put("architecture", "vosk-kaldi").put("version", "1").put("displayName", "Тест").put("language", "ru-RU").put("sampleRate", 16000).put("license", "Apache-2.0")
+        val manifest = JSONObject().put("schemaVersion", 1).put("modelId", "synthetic-ru").put("adapterId", "vosk").put("architecture", "vosk-kaldi").put("version", "1").put("displayName", "Тест").put("language", "ru-RU").put("sampleRate", 16000).put("runtimeVersion", runtime).put("license", "Apache-2.0")
         manifest.put("files", JSONArray().apply { files.forEach { name -> put(JSONObject().put("path", name).put("size", bytes.size).put("sha256", MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) })) } })
         val output = ByteArrayOutputStream()
         ZipOutputStream(output).use { zip ->

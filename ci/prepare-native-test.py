@@ -13,6 +13,7 @@ archive = Path(os.environ['RUNNER_TEMP']) / 'vosk-ru.zip'
 url = 'https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip'
 with urllib.request.urlopen(url, timeout=90) as response, archive.open('wb') as output:
     shutil.copyfileobj(response, output)
+shutil.copyfile(archive, assets / 'catalogue.zip')
 assert archive.stat().st_size == 46236750
 assert hashlib.sha256(archive.read_bytes()).hexdigest() == '961d5ff98a17f4aa6de69864d0aa71fa5bac682301d2b5d17a3f24c5c99a46d4'
 with zipfile.ZipFile(archive) as z:

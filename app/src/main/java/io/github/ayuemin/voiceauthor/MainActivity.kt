@@ -177,6 +177,11 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) { Text(panelTitle(vm.panel), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f)); TextButton(onClick = { vm.panel = "" }) { Text("Закрыть") } }
             when (vm.panel) {
                 "settings" -> SettingsPanel(vm)
+                "licenses" -> {
+                    Text("Лицензии компонентов не назначают лицензию исходникам самого приложения.")
+                    val names = remember { context.assets.list("licenses").orEmpty().sorted() }
+                    names.forEach { name -> Text(name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp)); SelectionContainer { Text(remember(name) { context.assets.open("licenses/$name").bufferedReader().use { it.readText() } }, style = MaterialTheme.typography.bodySmall) } }
+                }
                 "models" -> ModelsPanel(vm, onImport = { import.launch(arrayOf("application/zip", "application/octet-stream")) }, onTest = { if (vm.current == null) vm.create(); vm.panel = ""; requestMicrophone() })
                 "format" -> {
                     Text("Markdown остаётся обычным текстом. Ручные вставки защищены от автоматической коррекции.")
@@ -259,7 +264,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
 
 @Composable private fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) { Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) { Text(label, Modifier.weight(1f)); Switch(checked, change) } }
 @OptIn(ExperimentalLayoutApi::class) @Composable private fun FlowButtons(labels: List<String>, action: (String) -> Unit) { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { labels.forEach { label -> OutlinedButton(onClick = { action(label) }) { Text(label) } } } }
-private fun panelTitle(value: String) = when (value) { "settings" -> "Настройки"; "models" -> "STT и модели"; "format" -> "Форматирование"; "history" -> "История версий"; "suggestions" -> "Замечания"; "export" -> "Экспорт"; "audio" -> "Исходное аудио"; else -> "" }
+private fun panelTitle(value: String) = when (value) { "settings" -> "Настройки"; "models" -> "STT и модели"; "format" -> "Форматирование"; "history" -> "История версий"; "suggestions" -> "Замечания"; "export" -> "Экспорт"; "audio" -> "Исходное аудио"; "licenses" -> "Компоненты и лицензии"; else -> "" }
 private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(value))
 
 @Composable private fun SettingsPanel(vm: AuthorViewModel) {
@@ -292,6 +297,7 @@ private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Lo
     Button(onClick = { vm.savePreferences(p, key); vm.panel = "" }, modifier = Modifier.fillMaxWidth().testTag("save-settings")) { Text("Сохранить настройки") }
     TextButton(onClick = { vm.savePreferences(p, key); vm.testConnection() }) { Text("Проверить GET /models (без текста)") }
     if (vm.connectionStatus.isNotBlank()) Text(vm.connectionStatus)
+    TextButton(onClick = { vm.panel = "licenses" }) { Text("Компоненты и лицензии") }
 }
 
 @Composable private fun ModelsPanel(vm: AuthorViewModel, onImport: () -> Unit, onTest: () -> Unit) {
@@ -305,7 +311,7 @@ private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Lo
     Text("Профиль", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
     fun selectProfile(id: String) { vm.savePreferences(vm.preferences.copy(profile = id)) }
     Choice("Vosk · частичные 250 мс", "vosk-fast", vm.preferences.profile, enabled, ::selectProfile)
-    Choice("Vosk · частичные 750 мс + метки слов", "vosk-words", vm.preferences.profile, enabled, ::selectProfile)
+    Choice("Vosk · спокойное обновление 750 мс", "vosk-words", vm.preferences.profile, enabled, ::selectProfile)
     Text("Два локальных профиля используют выбранную ниже совместимую акустическую модель. Это не две разные модели и не рейтинг качества.", style = MaterialTheme.typography.bodySmall)
     val device = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
     Choice(if (device) "Android on-device · наличие русского проверяется при старте" else "Android on-device · недоступен", "android-device", vm.preferences.profile, enabled && device, ::selectProfile)
