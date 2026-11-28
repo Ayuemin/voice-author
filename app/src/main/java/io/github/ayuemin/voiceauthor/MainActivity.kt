@@ -247,7 +247,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
     val markwon = remember { Markwon.create(context) }
     val ink = MaterialTheme.colorScheme.onBackground.toArgb()
     Box(modifier.testTag("reading").verticalScroll(rememberScrollState()).padding(24.dp)) {
-        AndroidView(factory = { TextView(it).apply { setTextIsSelectable(true); setPadding(0, 0, 0, 0) } }, update = { view -> view.setTextColor(ink); view.textSize = vm.preferences.fontSize; view.setLineSpacing(0f, vm.preferences.lineHeight); view.typeface = android.graphics.Typeface.create(if (vm.preferences.font == "sans") "sans-serif" else if (vm.preferences.font == "mono") "monospace" else "serif", 0); markwon.setMarkdown(view, vm.text) })
+        AndroidView(factory = { TextView(it).apply { setTextIsSelectable(true); setPadding(0, 0, 0, 0) } }, update = { view -> view.setTextColor(ink); view.textSize = vm.preferences.fontSize; view.setLineSpacing(0f, vm.preferences.lineHeight); view.typeface = android.graphics.Typeface.create(if (vm.preferences.font == "sans") "sans-serif" else if (vm.preferences.font == "mono") "monospace" else "serif", android.graphics.Typeface.NORMAL); markwon.setMarkdown(view, vm.text) })
     }
 }
 
