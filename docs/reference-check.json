@@ -1,0 +1,66 @@
+{
+  "retrievedAt": "2026-11-28T11:41:05.577833+00:00",
+  "method": "existing Google Workspace OAuth, drive get; media private, not copied into Git",
+  "references": [
+    {
+      "id": "1TO3ePhsuGpldk9DppToW59XA1-UEbbTr",
+      "name": "voice-author-book-reference.png",
+      "mimeType": "image/png",
+      "size": "1387911",
+      "modifiedTime": "2026-11-28T11:14:02.907Z",
+      "contentInspected": false
+    },
+    {
+      "id": "176hm_-UvfG4X8dqCbu4pv7tw4y9qr7ot",
+      "name": "voice-author-paper-reference.jpg",
+      "mimeType": "image/webp",
+      "size": "72678",
+      "modifiedTime": "2026-11-28T11:14:06.545Z",
+      "contentInspected": false
+    },
+    {
+      "id": "1fhWU3cihsLLmktTkCru1YSrDgX9GetiV",
+      "name": "voice-author-typewriter-reference.mp4",
+      "mimeType": "video/mp4",
+      "size": "183669",
+      "modifiedTime": "2026-11-28T11:14:10.046Z",
+      "contentInspected": true,
+      "downloadedSizeBytes": 183669,
+      "sha256": "1e1d4013b0cb0b4012a34b5af3704f35279559e4ee4ae9291c9f4e514c39f1c0"
+    },
+    {
+      "id": "1vwCGcxE4Dl5tqQHVd9808K6VcddA6FiU",
+      "name": "voice-author-motion-reference.mp4",
+      "mimeType": "video/mp4",
+      "size": "291104",
+      "modifiedTime": "2026-11-28T11:14:13.283Z",
+      "contentInspected": false
+    },
+    {
+      "id": "116c9LuSGN5-ALnLcJW29E0vUIv8VMxNC",
+      "name": "voice-author-typewriter-still.jpg",
+      "mimeType": "image/webp",
+      "size": "41304",
+      "modifiedTime": "2026-11-28T11:14:16.124Z",
+      "contentInspected": false
+    },
+    {
+      "id": "17DNzVeeOQ8rZ_RvPDYP7QzHR1IO1mAzV",
+      "name": "voice-author-layout-reference.png",
+      "mimeType": "image/png",
+      "size": "1867598",
+      "modifiedTime": "2026-11-28T11:14:19.684Z",
+      "contentInspected": false
+    },
+    {
+      "id": "1JIMmqI3jbX0SwA3RKoHd_c2VqGQt9th5",
+      "name": "voice-author-approved-mockup.png",
+      "mimeType": "image/png",
+      "size": "2223572",
+      "modifiedTime": "2026-11-28T11:13:54.590Z",
+      "contentInspected": true,
+      "downloadedSizeBytes": 2223572,
+      "sha256": "75d127a140f15fb05f80750c0cc7e02442db1a873d6ef4ae87cb2350c47c6948"
+    }
+  ]
+}

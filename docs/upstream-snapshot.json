@@ -1,0 +1,321 @@
+{
+  "retrievedAt": "2026-11-28T11:41:05.577833+00:00",
+  "method": "GitHub REST via authenticated gh; README, LICENSE, recursive tree, selected source files; no builds",
+  "repositories": [
+    {
+      "repository": "Danmoreng/vox-transcribe",
+      "url": "https://github.com/Danmoreng/vox-transcribe",
+      "head": "ac49cd14cce9abe6f9458d006a6e9aa92ad726c0",
+      "headDate": "2026-07-16T19:06:14Z",
+      "defaultBranch": "main",
+      "archived": false,
+      "apiLicense": "MIT",
+      "licensePath": "LICENSE",
+      "licenseSha": "3078b2cd32e8adc9e7fa092bb14677b505f59a7a",
+      "readmeSha": "86a77b953becad9727b26caed60ea9e153029938",
+      "latestRelease": "v0.1.0",
+      "latestReleasePublishedAt": "2026-07-16T19:12:35Z",
+      "selectedSourceFiles": [
+        {
+          "path": "app/build.gradle.kts",
+          "url": "https://github.com/Danmoreng/vox-transcribe/blob/ac49cd14cce9abe6f9458d006a6e9aa92ad726c0/app/build.gradle.kts",
+          "fetched": true
+        },
+        {
+          "path": "app/src/main/java/com/example/voxtranscribe/data/ParakeetTranscriptionRepository.kt",
+          "url": "https://github.com/Danmoreng/vox-transcribe/blob/ac49cd14cce9abe6f9458d006a6e9aa92ad726c0/app/src/main/java/com/example/voxtranscribe/data/ParakeetTranscriptionRepository.kt",
+          "fetched": true
+        },
+        {
+          "path": "app/src/main/java/com/example/voxtranscribe/data/TranscriptionService.kt",
+          "url": "https://github.com/Danmoreng/vox-transcribe/blob/ac49cd14cce9abe6f9458d006a6e9aa92ad726c0/app/src/main/java/com/example/voxtranscribe/data/TranscriptionService.kt",
+          "fetched": true
+        },
+        {
+          "path": "app/src/main/java/com/example/voxtranscribe/data/parakeet/ParakeetTranscriptionLanguage.kt",
+          "url": "https://github.com/Danmoreng/vox-transcribe/blob/ac49cd14cce9abe6f9458d006a6e9aa92ad726c0/app/src/main/java/com/example/voxtranscribe/data/parakeet/ParakeetTranscriptionLanguage.kt",
+          "fetched": true
+        }
+      ]
+    },
+    {
+      "repository": "MrASrivastava/OpenWhispr_Android",
+      "url": "https://github.com/MrASrivastava/OpenWhispr_Android",
+      "head": "bf2b7362521edf2efb7a766f5386f276c16f586f",
+      "headDate": "2026-09-29T19:37:27Z",
+      "defaultBranch": "main",
+      "archived": false,
+      "apiLicense": "Apache-2.0",
+      "licensePath": "LICENSE",
+      "licenseSha": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64",
+      "readmeSha": "3e4104b2640eddf56bf46fe4450f35b8f237c45e",
+      "latestRelease": null,
+      "latestReleasePublishedAt": null,
+      "selectedSourceFiles": [
+        {
+          "path": "app/build.gradle.kts",
+          "url": "https://github.com/MrASrivastava/OpenWhispr_Android/blob/bf2b7362521edf2efb7a766f5386f276c16f586f/app/build.gradle.kts",
+          "fetched": true
+        },
+        {
+          "path": "app/src/main/kotlin/com/edib/openwhispr/LocalTranscriber.kt",
+          "url": "https://github.com/MrASrivastava/OpenWhispr_Android/blob/bf2b7362521edf2efb7a766f5386f276c16f586f/app/src/main/kotlin/com/edib/openwhispr/LocalTranscriber.kt",
+          "fetched": true
+        }
+      ]
+    },
+    {
+      "repository": "alphacep/vosk-api",
+      "url": "https://github.com/alphacep/vosk-api",
+      "head": "4ab9821510b488efb7740094714a130bd3545e90",
+      "headDate": "2026-10-15T08:36:44Z",
+      "defaultBranch": "master",
+      "archived": false,
+      "apiLicense": "Apache-2.0",
+      "licensePath": "COPYING",
+      "licenseSha": "ab6497f4aa0723b6f3bf344a4dc1a1f186bcc310",
+      "readmeSha": "8f4d4d529df19103d005ded5e290def8b8346684",
+      "latestRelease": "v0.3.50",
+      "latestReleasePublishedAt": "2024-04-22T13:02:41Z",
+      "selectedSourceFiles": [
+        {
+          "path": "android/lib/build.gradle",
+          "url": "https://github.com/alphacep/vosk-api/blob/4ab9821510b488efb7740094714a130bd3545e90/android/lib/build.gradle",
+          "fetched": true
+        },
+        {
+          "path": "java/lib/src/main/java/org/vosk/Recognizer.java",
+          "url": "https://github.com/alphacep/vosk-api/blob/4ab9821510b488efb7740094714a130bd3545e90/java/lib/src/main/java/org/vosk/Recognizer.java",
+          "fetched": true
+        }
+      ]
+    },
+    {
+      "repository": "ggml-org/whisper.cpp",
+      "url": "https://github.com/ggml-org/whisper.cpp",
+      "head": "79b11911d9d38c4be2fc7dc8b4efeff3324c090f",
+      "headDate": "2026-11-26T10:14:52Z",
+      "defaultBranch": "master",
+      "archived": false,
+      "apiLicense": "MIT",
+      "licensePath": "LICENSE",
+      "licenseSha": "e7dca554bcb802f98408383a864404e3aa4eacca",
+      "readmeSha": "2717ce978e086bc492b76f1a0a1737b31f530966",
+      "latestRelease": "v1.9.6",
+      "latestReleasePublishedAt": "2026-11-23T17:51:11Z",
+      "selectedSourceFiles": [
+        {
+          "path": "examples/stream/README.md",
+          "url": "https://github.com/ggml-org/whisper.cpp/blob/79b11911d9d38c4be2fc7dc8b4efeff3324c090f/examples/stream/README.md",
+          "fetched": true
+        },
+        {
+          "path": "examples/stream/stream.cpp",
+          "url": "https://github.com/ggml-org/whisper.cpp/blob/79b11911d9d38c4be2fc7dc8b4efeff3324c090f/examples/stream/stream.cpp",
+          "fetched": true
+        },
+        {
+          "path": "examples/whisper.android/app/build.gradle",
+          "url": "https://github.com/ggml-org/whisper.cpp/blob/79b11911d9d38c4be2fc7dc8b4efeff3324c090f/examples/whisper.android/app/build.gradle",
+          "fetched": true
+        },
+        {
+          "path": "examples/whisper.android/lib/build.gradle",
+          "url": "https://github.com/ggml-org/whisper.cpp/blob/79b11911d9d38c4be2fc7dc8b4efeff3324c090f/examples/whisper.android/lib/build.gradle",
+          "fetched": true
+        },
+        {
+          "path": "include/whisper.h",
+          "url": "https://github.com/ggml-org/whisper.cpp/blob/79b11911d9d38c4be2fc7dc8b4efeff3324c090f/include/whisper.h",
+          "fetched": true
+        }
+      ],
+      "proposedReleasePin": {
+        "tag": "v1.9.6",
+        "sha": "96ec4d9823e9d0211944172da35f9f29134af990"
+      }
+    },
+    {
+      "repository": "k2-fsa/sherpa-onnx",
+      "url": "https://github.com/k2-fsa/sherpa-onnx",
+      "head": "4ef1e51d7f177e426bf5e72243604b1249ec315c",
+      "headDate": "2026-11-28T05:49:03Z",
+      "defaultBranch": "master",
+      "archived": false,
+      "apiLicense": "Apache-2.0",
+      "licensePath": "LICENSE",
+      "licenseSha": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+      "readmeSha": "73ba2772e973dd3f0d56923476ab10f0fc9bb9a8",
+      "latestRelease": "v2.0.3",
+      "latestReleasePublishedAt": "2026-11-22T10:53:37Z",
+      "selectedSourceFiles": [
+        {
+          "path": "android/SherpaOnnx/app/build.gradle",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/blob/4ef1e51d7f177e426bf5e72243604b1249ec315c/android/SherpaOnnx/app/build.gradle",
+          "fetched": true
+        },
+        {
+          "path": "android/SherpaOnnx/app/src/main/java/com/k2fsa/sherpa/onnx/OnlineRecognizer.kt",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/blob/4ef1e51d7f177e426bf5e72243604b1249ec315c/android/SherpaOnnx/app/src/main/java/com/k2fsa/sherpa/onnx/OnlineRecognizer.kt",
+          "fetched": true
+        },
+        {
+          "path": "android/SherpaOnnxAar/sherpa_onnx/build.gradle.kts",
+          "url": "https://github.com/k2-fsa/sherpa-onnx/blob/4ef1e51d7f177e426bf5e72243604b1249ec315c/android/SherpaOnnxAar/sherpa_onnx/build.gradle.kts",
+          "fetched": true
+        }
+      ],
+      "proposedReleasePin": {
+        "tag": "v2.0.3",
+        "sha": "38016c6e0622e90bf417c35e8b47e0eb805af417"
+      }
+    },
+    {
+      "repository": "lighteningAB/localVoice",
+      "url": "https://github.com/lighteningAB/localVoice",
+      "head": "15b6dee822db9a794c8b22b9f995e0b5c6a1c585",
+      "headDate": "2026-05-02T10:26:56Z",
+      "defaultBranch": "master",
+      "archived": false,
+      "apiLicense": "MIT",
+      "licensePath": "LICENSE",
+      "licenseSha": "b0b497f4a732157d0c29138c3fe8f1c81842b46e",
+      "readmeSha": "74717c097ac9aa0c9d9902e623b19fb284f3c843",
+      "latestRelease": null,
+      "latestReleasePublishedAt": null,
+      "selectedSourceFiles": [
+        {
+          "path": "app/build.gradle.kts",
+          "url": "https://github.com/lighteningAB/localVoice/blob/15b6dee822db9a794c8b22b9f995e0b5c6a1c585/app/build.gradle.kts",
+          "fetched": true
+        },
+        {
+          "path": "app/src/main/java/com/example/localvoice/transcribe/TranscribeWorker.kt",
+          "url": "https://github.com/lighteningAB/localVoice/blob/15b6dee822db9a794c8b22b9f995e0b5c6a1c585/app/src/main/java/com/example/localvoice/transcribe/TranscribeWorker.kt",
+          "fetched": true
+        },
+        {
+          "path": "app/src/main/cpp/CMakeLists.txt",
+          "url": "https://github.com/lighteningAB/localVoice/blob/15b6dee822db9a794c8b22b9f995e0b5c6a1c585/app/src/main/cpp/CMakeLists.txt",
+          "fetched": true
+        }
+      ]
+    },
+    {
+      "repository": "nazmos-sakib/WhisperNote",
+      "url": "https://github.com/nazmos-sakib/WhisperNote",
+      "head": "0dc0af34fcbf5b09aa642720e9f306e1a0d3fb7f",
+      "headDate": "2026-11-06T07:23:42Z",
+      "defaultBranch": "main",
+      "archived": false,
+      "apiLicense": "NOASSERTION",
+      "licensePath": "LICENSE.md",
+      "licenseSha": "2f2047ae03dc03134cc253800a301fdc3742271a",
+      "readmeSha": "10dbd3de4d429be5f91f1dab81f4aa33d8fb6130",
+      "latestRelease": "v1.1",
+      "latestReleasePublishedAt": "2026-11-06T07:26:46Z",
+      "selectedSourceFiles": [
+        {
+          "path": "app/build.gradle.kts",
+          "url": "https://github.com/nazmos-sakib/WhisperNote/blob/0dc0af34fcbf5b09aa642720e9f306e1a0d3fb7f/app/build.gradle.kts",
+          "fetched": true
+        },
+        {
+          "path": "app/src/main/cpp/bridge.cpp",
+          "url": "https://github.com/nazmos-sakib/WhisperNote/blob/0dc0af34fcbf5b09aa642720e9f306e1a0d3fb7f/app/src/main/cpp/bridge.cpp",
+          "fetched": true
+        }
+      ]
+    },
+    {
+      "repository": "shekohex/whisperpp",
+      "url": "https://github.com/shekohex/whisperpp",
+      "head": "bd0a8f8e6f65b473557f7694603596edbcd50560",
+      "headDate": "2026-10-15T15:53:18Z",
+      "defaultBranch": "main",
+      "archived": false,
+      "apiLicense": "GPL-3.0",
+      "licensePath": "LICENSE",
+      "licenseSha": "f288702d2fa16d3cdf0035b15a9fcbc552cd88e7",
+      "readmeSha": "f06d579a401718e59803f19f41037bb88356d992",
+      "latestRelease": "v0.1.3",
+      "latestReleasePublishedAt": "2026-01-16T13:29:57Z",
+      "selectedSourceFiles": [
+        {
+          "path": "android/app/build.gradle.kts",
+          "url": "https://github.com/shekohex/whisperpp/blob/bd0a8f8e6f65b473557f7694603596edbcd50560/android/app/build.gradle.kts",
+          "fetched": true
+        },
+        {
+          "path": "android/app/src/main/java/com/github/shekohex/whisperpp/ime/SttTranscriber.kt",
+          "url": "https://github.com/shekohex/whisperpp/blob/bd0a8f8e6f65b473557f7694603596edbcd50560/android/app/src/main/java/com/github/shekohex/whisperpp/ime/SttTranscriber.kt",
+          "fetched": true
+        }
+      ]
+    },
+    {
+      "repository": "MohamedRejeb/compose-rich-editor",
+      "url": "https://github.com/MohamedRejeb/compose-rich-editor",
+      "head": "3254ff75efe42d911c02756caab54d01adc9e387",
+      "apiLicense": "Apache-2.0",
+      "latestRelease": "v1.2.0",
+      "scope": "metadata and LICENSE fetched; README extracted; not full source review"
+    },
+    {
+      "repository": "noties/Markwon",
+      "url": "https://github.com/noties/Markwon",
+      "head": "2ea148c30a07f91ffa37c0aa36af1cf2670441af",
+      "apiLicense": "Apache-2.0",
+      "latestRelease": "v4.6.2",
+      "scope": "metadata and LICENSE fetched; README extracted; not full source review"
+    },
+    {
+      "repository": "salute-developers/GigaAM",
+      "head": "e9bbf2e773eedd217c6f0d3b89b9728c41332b7d",
+      "headDate": "2026-11-27T07:59:47Z",
+      "apiLicense": "MIT",
+      "sourceFiles": [
+        {
+          "path": "LICENSE",
+          "sha": "ce2b0fb3073e5598c938252c71033711ee9977e1",
+          "url": "https://github.com/salute-developers/GigaAM/blob/e9bbf2e773eedd217c6f0d3b89b9728c41332b7d/LICENSE"
+        },
+        {
+          "path": "gigaam/onnx_utils.py",
+          "sha": "c26759b72a50205e8c45d9ff5326f6eb4e484379",
+          "url": "https://github.com/salute-developers/GigaAM/blob/e9bbf2e773eedd217c6f0d3b89b9728c41332b7d/gigaam/onnx_utils.py"
+        },
+        {
+          "path": "gigaam/model.py",
+          "sha": "9643b46a84c3cae550e7dd00f1491231401fe899",
+          "url": "https://github.com/salute-developers/GigaAM/blob/e9bbf2e773eedd217c6f0d3b89b9728c41332b7d/gigaam/model.py"
+        },
+        {
+          "path": "gigaam/__init__.py",
+          "sha": "fa1967342f43f58560596eead99e80cb5638c040",
+          "url": "https://github.com/salute-developers/GigaAM/blob/e9bbf2e773eedd217c6f0d3b89b9728c41332b7d/gigaam/__init__.py"
+        },
+        {
+          "path": "gigaam/streaming.py",
+          "url": "https://raw.githubusercontent.com/salute-developers/GigaAM/e9bbf2e773eedd217c6f0d3b89b9728c41332b7d/gigaam/streaming.py",
+          "method": "web_extract, source read; tests not executed"
+        },
+        {
+          "path": "tests/test_streaming.py",
+          "url": "https://raw.githubusercontent.com/salute-developers/GigaAM/e9bbf2e773eedd217c6f0d3b89b9728c41332b7d/tests/test_streaming.py",
+          "method": "web_extract, source read; tests not executed"
+        }
+      ]
+    },
+    {
+      "repository": "voicekit-team/T-one",
+      "head": "3c5b6c015038173840e62cea99e10cdb1c759116",
+      "headDate": "2025-12-30T09:53:22Z",
+      "apiLicense": "NOASSERTION",
+      "actualLicense": "Apache-2.0 text read",
+      "scope": "metadata, README, LICENSE, sherpa online T-one binding/doc"
+    }
+  ],
+  "addendum": "ADDENDUM-01.md: no model prioritized; system/Google/on-device and open model manager investigated",
+  "updatedAt": "2026-11-28T11:48:03.334171+00:00"
+}

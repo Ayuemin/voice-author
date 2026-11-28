@@ -1,0 +1,263 @@
+{
+  "schemaVersion": 1,
+  "status": "evidence catalog only; NO active/default/preferred model; NOT application package schema or compatible-ready catalog",
+  "retrievedAt": "2026-11-28T11:41:05.577833+00:00",
+  "models": [
+    {
+      "id": "ggml-tiny-q5_1.bin",
+      "engine": "whisper.cpp",
+      "language": "multilingual, choose ru; not .en",
+      "repository": "https://huggingface.co/ggerganov/whisper.cpp",
+      "repositoryRevision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin",
+      "sizeBytes": 32152673,
+      "expectedSha256": "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+      "license": "MIT",
+      "status": "metadata verified, weight bytes not downloaded or hashed, inference not run"
+    },
+    {
+      "id": "ggml-base-q5_1.bin",
+      "engine": "whisper.cpp",
+      "language": "multilingual, choose ru; not .en",
+      "repository": "https://huggingface.co/ggerganov/whisper.cpp",
+      "repositoryRevision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base-q5_1.bin",
+      "sizeBytes": 59707625,
+      "expectedSha256": "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+      "license": "MIT",
+      "status": "metadata verified, weight bytes not downloaded or hashed, inference not run"
+    },
+    {
+      "id": "ggml-small-q5_1.bin",
+      "engine": "whisper.cpp",
+      "language": "multilingual, choose ru; not .en",
+      "repository": "https://huggingface.co/ggerganov/whisper.cpp",
+      "repositoryRevision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+      "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-small-q5_1.bin",
+      "sizeBytes": 190085487,
+      "expectedSha256": "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+      "license": "MIT",
+      "status": "metadata verified, weight bytes not downloaded or hashed, inference not run"
+    },
+    {
+      "id": "sherpa-onnx-streaming-t-one-russian-2025-09-08",
+      "engine": "sherpa-onnx",
+      "language": "ru, telephony specialized",
+      "sampleRateHz": 8000,
+      "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-t-one-russian-2025-09-08.tar.bz2",
+      "sizeBytes": 128468156,
+      "expectedSha256": "b9c907450e99a6e5049e279bf18368a17db0bdc5e63b7fa978943138debbe3ae",
+      "sourceOfDigest": "GitHub release asset metadata; not local checksum",
+      "assetUpdatedAt": "2025-09-08T09:12:47Z",
+      "license": "Apache-2.0 per model upstream; package notices to verify before integration",
+      "status": "release metadata verified; archive not downloaded or inspected, inference not run"
+    }
+  ],
+  "tOneOriginalForProvenanceOnly": {
+    "repository": "https://huggingface.co/t-tech/T-one",
+    "revision": "106f3b0b32a9e107eb613312e4ebc61ff3d53926",
+    "file": "model.onnx",
+    "sizeBytes": 144193371,
+    "sha256": "707e4a282d5036304a0b8603ad83945840c3075f53c49911ef88c19bcc5a7d52",
+    "warning": "Original HF model hash is NOT the converted sherpa package hash"
+  },
+  "sourceRequirements": "SPEC.md + ADDENDUM-01.md",
+  "voskCandidate": {
+    "id": "vosk-model-small-ru-0.22",
+    "url": "https://alphacephei.com/vosk/models/vosk-model-small-ru-0.22.zip",
+    "license": "Apache-2.0 per official model catalog",
+    "size": "45M per catalog, exact size and digest not checked",
+    "status": "equal candidate, not downloaded/tested; not fallback or preferred"
+  },
+  "gigaAmCandidatePackages": [
+    {
+      "repository": "https://huggingface.co/istupakov/gigaam-v3-onnx",
+      "revision": "322c3b29492673eb7d0b434bfa9dfb8653e34d02",
+      "licenseFromCard": "mit",
+      "files": [
+        {
+          "path": "LICENSE.txt",
+          "sizeBytes": 1070,
+          "sha256": null
+        },
+        {
+          "path": "config.json",
+          "sizeBytes": 135,
+          "sha256": null
+        },
+        {
+          "path": "v3_ctc.int8.onnx",
+          "sizeBytes": 224721181,
+          "sha256": "ceb61454e2e1a2dec5872cbac1de0fe0a4271d1148f6b26b5bda53ff30a12acd"
+        },
+        {
+          "path": "v3_ctc.onnx",
+          "sizeBytes": 885264128,
+          "sha256": "1fb978d4f41e1334003fae9d29f2d9844d4132315a90553a4b986839051ba9d3"
+        },
+        {
+          "path": "v3_ctc.yaml",
+          "sizeBytes": 1007,
+          "sha256": null
+        },
+        {
+          "path": "v3_e2e_ctc.int8.onnx",
+          "sizeBytes": 224893347,
+          "sha256": "2e3fcb7a7b66030336fd10c2fcfb033bd1dc7e1bf238fe5cfd83b1d0cfc9d28e"
+        },
+        {
+          "path": "v3_e2e_ctc.onnx",
+          "sizeBytes": 885950079,
+          "sha256": "377701bd33568f4733feec2db5b2dc12544fd09a5a5dfa69ccf55d161f84027a"
+        },
+        {
+          "path": "v3_e2e_ctc.yaml",
+          "sizeBytes": 899,
+          "sha256": null
+        },
+        {
+          "path": "v3_e2e_ctc_vocab.txt",
+          "sizeBytes": 2007,
+          "sha256": null
+        },
+        {
+          "path": "v3_e2e_rnnt.yaml",
+          "sizeBytes": 1041,
+          "sha256": null
+        },
+        {
+          "path": "v3_e2e_rnnt_decoder.int8.onnx",
+          "sizeBytes": 1159170,
+          "sha256": "89014e134865615b91e037157e46e389b1271e6072460efc010ea08e61e23146"
+        },
+        {
+          "path": "v3_e2e_rnnt_decoder.onnx",
+          "sizeBytes": 4599910,
+          "sha256": "7b0a16d67fd2cb37061decc93c69e364a9ab27afee3c57495d55b1c974cf7231"
+        },
+        {
+          "path": "v3_e2e_rnnt_encoder.int8.onnx",
+          "sizeBytes": 224570477,
+          "sha256": "4e0e076a6076cd110277e529b8ac8f32cd5297f7fbebad5341ae8ddb7d00817b"
+        },
+        {
+          "path": "v3_e2e_rnnt_encoder.onnx",
+          "sizeBytes": 885084534,
+          "sha256": "cd60b3764a832e8560ae6d3ad0b10adc1a42ffae412b9476f25620aae4f4a508"
+        },
+        {
+          "path": "v3_e2e_rnnt_joint.int8.onnx",
+          "sizeBytes": 687791,
+          "sha256": "ade116563dbf66e503b0994efab6b5861412743e52bf31c39fc3fffa3783d5d1"
+        },
+        {
+          "path": "v3_e2e_rnnt_joint.onnx",
+          "sizeBytes": 2712896,
+          "sha256": "602ff7017a93311aad34df1437c8d7f49911353c13d6eae7a6ee7b041339465c"
+        },
+        {
+          "path": "v3_e2e_rnnt_vocab.txt",
+          "sizeBytes": 13354,
+          "sha256": null
+        },
+        {
+          "path": "v3_rnnt.yaml",
+          "sizeBytes": 1145,
+          "sha256": null
+        },
+        {
+          "path": "v3_rnnt_decoder.int8.onnx",
+          "sizeBytes": 842048,
+          "sha256": "b9ad90cf00a5619d7fe23b054d307406d8ab37b4b1556857690a65c2aba36c30"
+        },
+        {
+          "path": "v3_rnnt_decoder.onnx",
+          "sizeBytes": 3331429,
+          "sha256": "443c3b7bd42b453611618135d6b1e7d9467e5dd97c8a68501da4aa355750c0da"
+        },
+        {
+          "path": "v3_rnnt_encoder.int8.onnx",
+          "sizeBytes": 224570473,
+          "sha256": "fee39808a937beb46e870bb45c306e89e587f5b57db85c6c7627adcd30b767b8"
+        },
+        {
+          "path": "v3_rnnt_encoder.onnx",
+          "sizeBytes": 885084534,
+          "sha256": "7ae7509c3f1128369564df0b00e2ee4950adf539de2392ac5c800a5bc04c7132"
+        },
+        {
+          "path": "v3_rnnt_joint.int8.onnx",
+          "sizeBytes": 366698,
+          "sha256": "343e49187edf9afce666b8e37e43b976a67861723d113bdc59e79ec5be796491"
+        },
+        {
+          "path": "v3_rnnt_joint.onnx",
+          "sizeBytes": 1440448,
+          "sha256": "fd1d02f45c2ad3d6b67cc149811ad794ab4b020ed49a0a9e2790a8619d1cddd8"
+        },
+        {
+          "path": "v3_vocab.txt",
+          "sizeBytes": 198,
+          "sha256": null
+        }
+      ],
+      "compatibility": "onnx-asr graph signatures, not automatic sherpa compatibility",
+      "status": "metadata only, not downloaded, not activated, not Android tested; equal candidate"
+    },
+    {
+      "repository": "https://huggingface.co/Alexxerm/gigaam-v3-e2e-rnnt-sherpa-onnx",
+      "revision": "c0acd38c8aeb2bdc04da221bd661ffcdb9645f7d",
+      "licenseFromCard": "mit",
+      "files": [
+        {
+          "path": "config.yaml",
+          "sizeBytes": 1041,
+          "sha256": null
+        },
+        {
+          "path": "decoder.onnx",
+          "sizeBytes": 1159351,
+          "sha256": "ea08443676485385c0dd31d938233bffaed6e52d47d84844c9b568589f1c9b27"
+        },
+        {
+          "path": "encoder.int8.onnx",
+          "sizeBytes": 224571327,
+          "sha256": "aa4e9bd1d8f1b30534c0b56d743970be53fd102dba639c2b1cc06e2aa898ada0"
+        },
+        {
+          "path": "joiner.onnx",
+          "sizeBytes": 687791,
+          "sha256": "ade116563dbf66e503b0994efab6b5861412743e52bf31c39fc3fffa3783d5d1"
+        },
+        {
+          "path": "tokens.txt",
+          "sizeBytes": 13354,
+          "sha256": null
+        }
+      ],
+      "compatibility": "sherpa OfflineRecognizer package per author, Android test required",
+      "status": "metadata only, not downloaded, not activated, not Android tested; equal candidate"
+    },
+    {
+      "repository": "https://huggingface.co/ai-sage/GigaAM-Multilingual",
+      "revision": "2f8a57144e6ec3adfd32fe0484d9ea9913305bc8",
+      "licenseFromCard": "mit",
+      "files": [
+        {
+          "path": "config.json",
+          "sizeBytes": 2623,
+          "sha256": null
+        }
+      ],
+      "compatibility": "official model card, runnable Android export not verified",
+      "status": "metadata only, not downloaded, not activated, not Android tested; equal candidate"
+    }
+  ],
+  "systemAndRemoteProfiles": {
+    "androidSystem": "availability and service-dependent networking; OS managed, no physical deletion promised",
+    "androidOnDevice": "runtime availability/language support checks required",
+    "openaiCompatibleTranscription": "separate explicit endpoint/auth/consent; no API tests",
+    "yandexSpeechkit": "separate gRPC v3 adapter; no API tests"
+  },
+  "updatedAt": "2026-11-28T11:48:03.334685+00:00"
+}
