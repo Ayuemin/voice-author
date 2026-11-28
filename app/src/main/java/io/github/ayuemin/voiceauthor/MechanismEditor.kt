@@ -134,22 +134,30 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
             try { scroll.scrollTo(scroll.maxValue) } finally { automaticScroll = false }
         }
     }
+    // Capture immutable presentation values: BasicTextField caches transformations by identity.
+    // Reading state holders only inside filter() does not invalidate the cached layout.
+    val revealBoundary = revealed
+    val maskQueued = animationEnabled && animating && field.composition == null
+    val styledSegments = vm.current?.document?.segments.orEmpty().map { Triple(it.text.length, it.origin, it.processed) }
+    val transformation = remember(revealBoundary, maskQueued, styledSegments, draft) {
+        VisualTransformation { original ->
+            val annotated = AnnotatedString.Builder(original.text)
+            var offset = 0
+            styledSegments.forEach { (length, origin, processed) ->
+                val end = minOf(original.length, offset + length)
+                if (origin == "speech" && !processed && offset < end) annotated.addStyle(SpanStyle(color = draft, textDecoration = TextDecoration.Underline), offset, end)
+                offset += length
+            }
+            if (maskQueued && revealBoundary < original.length) annotated.addStyle(SpanStyle(color = Color.Transparent, textDecoration = TextDecoration.None), revealBoundary.coerceAtLeast(0), original.length)
+            TransformedText(annotated.toAnnotatedString(), OffsetMapping.Identity)
+        }
+    }
     Column(modifier) {
         Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 24.dp, vertical = 12.dp)) {
             BasicTextField(
                 value = field, onValueChange = { update(it) }, textStyle = textStyle,
                 cursorBrush = SolidColor(if (animating) Color.Transparent else accent),
-                visualTransformation = VisualTransformation { original ->
-                    val annotated = AnnotatedString.Builder(original.text)
-                    var offset = 0
-                    vm.current?.document?.segments?.forEach { segment ->
-                        val end = minOf(original.length, offset + segment.text.length)
-                        if (segment.origin == "speech" && !segment.processed && offset < end) annotated.addStyle(SpanStyle(color = draft, textDecoration = TextDecoration.Underline), offset, end)
-                        offset += segment.text.length
-                    }
-                    if (animationEnabled && animating && field.composition == null && revealed < original.length) annotated.addStyle(SpanStyle(color = Color.Transparent, textDecoration = TextDecoration.None), revealed.coerceAtLeast(0), original.length)
-                    TransformedText(annotated.toAnnotatedString(), OffsetMapping.Identity)
-                },
+                visualTransformation = transformation,
                 onTextLayout = { layout = it },
                 modifier = Modifier.fillMaxWidth().padding(bottom = 64.dp).testTag("editor").semantics { contentDescription = "Markdown-редактор" }.drawWithContent {
                     drawContent()
