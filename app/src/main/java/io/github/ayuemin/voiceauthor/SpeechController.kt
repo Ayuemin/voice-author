@@ -170,7 +170,7 @@ class SpeechController(
         onState(SpeechState.LOADING)
         try {
             val recognizer = if (onDevice && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-            else if (component != null) SpeechRecognizer.createSpeechRecognizer(context, ComponentName.unflattenFromString(component) ?: error("Неверный системный компонент"))
+            else if (component != null) SpeechRecognizer.createSpeechRecognizer(context, ComponentName.unflattenFromString(component) ?: throw IllegalArgumentException("Неверный системный компонент"))
             else SpeechRecognizer.createSpeechRecognizer(context)
             system = recognizer
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
