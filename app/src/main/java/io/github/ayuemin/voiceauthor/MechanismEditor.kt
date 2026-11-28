@@ -31,7 +31,7 @@ class EditorActions {
     var prefix: (String) -> Unit = {}
 }
 
-data class StrikeSample(val offset: Int, val end: Int, val reveal: Int, val targetX: Float, val targetY: Float, val headX: Float, val headY: Float, val frame: Long)
+data class StrikeSample(val offset: Int, val end: Int, val reveal: Int, val targetX: Float, val targetY: Float, val headX: Float, val headY: Float, val frame: Long, val visibleAtContact: Boolean)
 /** In-memory numeric debug evidence; no text, keys, disk or telemetry. */
 object MechanismAudit {
     private val samples = ArrayDeque<StrikeSample>()
@@ -176,7 +176,11 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
                         val headY = if (contact) y else bottom + 4.dp.toPx()
                         drawLine(rail, Offset(x, carY + 2.dp.toPx()), Offset(x, headY), .7.dp.toPx(), StrokeCap.Round)
                         drawRoundRect(rail, Offset(x - 2.dp.toPx(), headY - 1.dp.toPx()), Size(4.dp.toPx(), 2.dp.toPx()), CornerRadius(.7.dp.toPx()))
-                        if (contact) MechanismAudit.record(StrikeSample(targetStart, targetEnd, revealed, x, y, x, headY, contactFrame))
+                        if (contact) {
+                            val covering = result.layoutInput.text.spanStyles.filter { it.start <= targetStart && it.end >= targetEnd }
+                            val actualAlpha = covering.lastOrNull { it.item.color != Color.Unspecified }?.item?.color?.alpha ?: 1f
+                            MechanismAudit.record(StrikeSample(targetStart, targetEnd, revealed, x, y, x, headY, contactFrame, actualAlpha > 0f))
+                        }
                     }
                 },
                 decorationBox = { inner ->
