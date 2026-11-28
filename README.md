@@ -8,7 +8,7 @@
 
 - Установка: [docs/INSTALL.md](docs/INSTALL.md)
 - Что вошло и что нет: [docs/TEST-BUILD.md](docs/TEST-BUILD.md)
-- Скачать APK: раздел **Releases** этого репозитория (asset `voice-author-*.apk` + `SHA256SUMS`).
+- Скачать APK: [Release test-0.1-df132b4](https://github.com/Ayuemin/voice-author/releases/tag/test-0.1-df132b4) — asset `voice-author-df132b438967.apk`, 31 151 453 байт, SHA-256 `915a3592c40cae8a0c27d0d8f5ebd417d07ae1ff10bd9f900c44271680d896ab`, источник — коммит `df132b438967a7f8e0386da28906834bf626881c` (ветка main), прогон CI [46158769795](https://github.com/Ayuemin/voice-author/actions/runs/46158769795) зелёный.
 
 ## Документы
 

@@ -4,9 +4,9 @@
 
 ## 1. Скачать
 
-1. Откройте на телефоне раздел **Releases** репозитория `Ayuemin/voice-author`.
-2. Скачайте asset `voice-author-<sha12>.apk` и, для сверки, `SHA256SUMS`.
-3. Размер около 31 МБ. Контрольная сумма SHA-256 указана в `SHA256SUMS` и в описании релиза.
+1. Откройте на телефоне [Release test-0.1-df132b4](https://github.com/Ayuemin/voice-author/releases/tag/test-0.1-df132b4).
+2. Скачайте asset `voice-author-df132b438967.apk` (31 151 453 байт) и, для сверки, `SHA256SUMS`.
+3. SHA-256 APK: `915a3592c40cae8a0c27d0d8f5ebd417d07ae1ff10bd9f900c44271680d896ab`. Источник — коммит `df132b438967a7f8e0386da28906834bf626881c`; CI-прогон [46158769795](https://github.com/Ayuemin/voice-author/actions/runs/46158769795).
 
 Проверить хэш на телефоне можно любым файловым менеджером с подсчётом SHA-256, на компьютере — `sha256sum -c SHA256SUMS`.
 
