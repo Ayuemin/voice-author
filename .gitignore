@@ -1,0 +1,46 @@
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+local.properties
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*token*.json
+credentials*.json
+secrets.properties
+
+# Android / tooling
+.gradle/
+.idea/
+.kotlin/
+**/build/
+.cxx/
+.externalNativeBuild/
+captures/
+*.apk
+*.aab
+*.apks
+
+# Models, recordings, private data
+models/
+recordings/
+private-references/
+*.gguf
+*.onnx
+*.bin
+*.wav
+*.pcm
+*.mp3
+*.mp4
+*.m4a
+*.db
+*.db-wal
+*.db-shm
+
+# OS / temporary
+.DS_Store
+*.log
+*.tmp
