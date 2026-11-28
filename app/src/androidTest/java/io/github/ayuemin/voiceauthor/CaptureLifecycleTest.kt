@@ -14,7 +14,8 @@ class CaptureLifecycleTest {
     @Test fun realMicrophoneStartsAndStopsWithoutBackgroundCapture() {
         val i = InstrumentationRegistry.getInstrumentation()
         val context = i.targetContext
-        i.uiAutomation.executeShellCommand("pm grant ${context.packageName} android.permission.RECORD_AUDIO").close()
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(i.uiAutomation.executeShellCommand("pm grant ${context.packageName} android.permission.RECORD_AUDIO")).use { it.readBytes() }
+        val foreground = androidx.test.core.app.ActivityScenario.launch(MainActivity::class.java)
         val root = File(context.cacheDir, "capture-test-model")
         fun copy(path: String, target: File) {
             val children = i.context.assets.list(path).orEmpty()
@@ -35,6 +36,6 @@ class CaptureLifecycleTest {
             i.runOnMainSync { controller.stop() }
             assertTrue("Microphone did not stop: $error", stopped.await(10, TimeUnit.SECONDS))
             assertFalse(controller.busy)
-        } finally { i.runOnMainSync { controller.close() } }
+        } finally { i.runOnMainSync { controller.close() }; foreground.close() }
     }
 }

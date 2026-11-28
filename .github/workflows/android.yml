@@ -28,6 +28,13 @@ jobs:
           log-accepted-android-sdk-licenses: false
       - name: Test, lint and build
         run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - name: Verify installable APK, signature, manifest and 16KB ABI
+        run: |
+          python3 ci/verify-apk.py
+          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 app/build/outputs/apk/debug/app-debug.apk > app/build/apk-verification/zipalign.txt
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk > app/build/apk-verification/signature.txt
+          "$ANDROID_HOME/build-tools/36.0.0/aapt2" dump badging app/build/outputs/apk/debug/app-debug.apk > app/build/apk-verification/manifest-badging.txt
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest print app/build/outputs/apk/debug/app-debug.apk > app/build/apk-verification/manifest.xml
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -39,7 +46,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: apk-${{ github.sha }}
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/apk-verification/
           retention-days: 3
   emulator:
     runs-on: ubuntu-latest

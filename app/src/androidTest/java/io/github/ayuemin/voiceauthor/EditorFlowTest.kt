@@ -18,7 +18,7 @@ class EditorFlowTest {
         compose.onNodeWithContentDescription("Библиотека").performClick()
         compose.onNodeWithTag("document-row-0").assertExists()
         compose.onNodeWithTag("document-row-0").performClick()
-        compose.onNodeWithTag("editor").assertTextContains("Прога оказалась толковой.")
+        compose.onNodeWithTag("editor").assertTextEquals("## Ручной заголовок\nПрога оказалась толковой.")
         compose.onNodeWithContentDescription("Чтение").performClick()
         compose.onNodeWithTag("reading").assertExists()
     }

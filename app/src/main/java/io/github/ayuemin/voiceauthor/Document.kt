@@ -55,7 +55,15 @@ class Document {
         }
     }
 
-    fun isolateSelection(start: Int, end: Int): List<Segment> = emptyList()
+    fun isolateSelection(start: Int, end: Int): List<Segment> {
+        require(start >= 0 && end > start && end <= text.length)
+        require(!text[start].isLowSurrogate() && (end == text.length || !text[end].isLowSurrogate()))
+        val before = slice(0, start)
+        val selected = slice(start, end)
+        val after = slice(end, text.length)
+        segments.clear(); segments += before; segments += selected; segments += after
+        return selected.filter { it.text.isNotBlank() }
+    }
 
     fun correctionSnapshot(): List<Segment> = segments.filter { it.origin == "speech" && !it.processed && it.text.isNotBlank() }.toList()
 

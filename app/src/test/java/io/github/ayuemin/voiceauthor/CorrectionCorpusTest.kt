@@ -27,6 +27,8 @@ class CorrectionCorpusTest(private val source: String, private val proposed: Str
             rows += arrayOf<Any>("Я, я, я попробовал", "Я попробовал", false)
             rows += arrayOf<Any>("## Что меня удивило", "## Что меня удивило!", false)
             rows += arrayOf<Any>("[ссылка](https://example.org/a)", "[ссылка](https://example.org/b)", false)
+            rows += arrayOf<Any>("Hermes и Obsidian", "hermes и obsidian", false)
+            rows += arrayOf<Any>("Не особо-то оно и нужно", "Не особо то оно и нужно", false)
             rows += arrayOf<Any>("это хрень", "это ерунда", false)
             return rows
         }

@@ -171,7 +171,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun stopCapture() { speech.stop() }
     fun onBackground() {
-        speech.stop(); stopPlayback(); current?.let { it.checkpoint("Уход с экрана"); saveNow(it) }
+        speech.stop(true); stopPlayback(); current?.let { it.checkpoint("Уход с экрана"); saveNow(it) }
     }
     fun savePreferences(value: AppPreferences, newKey: String? = null) {
         if (isRecording && (value.profile != preferences.profile || value.modelId != preferences.modelId)) { error = "Сменить STT можно только после остановки"; return }
@@ -293,6 +293,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     fun play(audio: String) {
+        if (isRecording) { error = "Сначала поставь запись на паузу"; return }
         stopPlayback()
         try {
             val fields = audio.split('#')

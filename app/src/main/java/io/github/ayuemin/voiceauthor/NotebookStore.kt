@@ -55,6 +55,11 @@ class NotebookStore(private val root: File) {
             put("updatedAt", book.updatedAt); put("revision", book.revision)
             put("segments", segmentsJson(book.document.segments))
             put("events", JSONArray(book.document.events.toList()))
+            put("requestState", book.requestState)
+            put("suggestions", JSONArray().apply { book.suggestions.forEach { note -> put(JSONObject().apply {
+                put("segmentId", note.segmentId); put("start", note.start); put("end", note.end); put("original", note.original)
+                put("replacement", note.replacement); put("reason", note.reason); put("category", note.category); put("revision", note.revision)
+            }) } })
             put("history", JSONArray().apply { book.history.forEach { version -> put(JSONObject().apply {
                 put("reason", version.reason); put("createdAt", version.createdAt); put("segments", segmentsJson(version.segments))
             }) } })
@@ -66,6 +71,12 @@ class NotebookStore(private val root: File) {
                 updatedAt = json.getLong("updatedAt"); revision = json.getLong("revision")
                 document.segments += readSegments(json.getJSONArray("segments"))
                 val events = json.getJSONArray("events")
+                requestState = json.optString("requestState", "idle")
+                val notes = json.optJSONArray("suggestions") ?: JSONArray()
+                for (i in 0 until notes.length()) {
+                    val n = notes.getJSONObject(i)
+                    suggestions += TextSuggestion(n.getString("segmentId"), n.getInt("start"), n.getInt("end"), n.getString("original"), n.getString("replacement"), n.getString("reason"), n.getString("category"), n.getLong("revision"))
+                }
                 for (i in 0 until events.length()) document.events += events.getString(i)
                 val historyJson = json.getJSONArray("history")
                 for (i in 0 until historyJson.length()) {
