@@ -27,6 +27,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class SpeechState { LOADING, RECORDING, STOPPED }
 
@@ -36,13 +37,26 @@ class SpeechController(
     private val onPartial: (String) -> Unit,
     private val onFinal: (String, String, String?) -> Unit,
     private val onState: (SpeechState) -> Unit,
-    private val onError: (String) -> Unit
+    private val onError: (String) -> Unit,
+    private val onLineBreak: (Int) -> Unit = {}
 ) : AutoCloseable {
     @Volatile var busy: Boolean = false
         private set
     @Volatile private var running = false
     @Volatile private var microphone: AudioRecord? = null
     private var system: SpeechRecognizer? = null
+    private var localLineBreaks: AtomicInteger? = null
+    private var systemLineBreaks = 0
+
+    /** Local split is ordered with PCM. Android services expose only an utterance result. */
+    fun requestLineBreak(count: Int): Boolean {
+        require(count in 1..2)
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (!busy) return false
+        localLineBreaks?.let { it.addAndGet(count); return true }
+        if (system != null) { systemLineBreaks += count; return true }
+        return false
+    }
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private var session = ""
@@ -54,14 +68,8 @@ class SpeechController(
     fun startLocal(modelDirectory: File, detailed: Boolean, keepAudio: Boolean) =
         startLocalDecoder(detailed, keepAudio) { NativeDecoder(modelDirectory, detailed) }
 
-    fun startGigaAm(modelDirectory: File, keepAudio: Boolean) = startLocalDecoder(false, keepAudio) {
-        val giga = GigaAmDecoder(modelDirectory)
-        object : PcmDecoder {
-            override fun accept(bytes: ByteArray, count: Int) = giga.accept(bytes, count)
-            override fun finish() = giga.finish()
-            override fun close() = giga.close()
-        }
-    }
+    fun startGigaAm(modelDirectory: File, keepAudio: Boolean) =
+        startLocalDecoder(false, keepAudio) { GigaAmDecoder(modelDirectory) }
 
     @android.annotation.SuppressLint("MissingPermission")
     private fun startLocalDecoder(detailed: Boolean, keepAudio: Boolean, createDecoder: () -> PcmDecoder) {
@@ -77,6 +85,8 @@ class SpeechController(
         focus = request
         busy = true; running = true; session = UUID.randomUUID().toString()
         val sessionId = session
+        val lineBreaks = AtomicInteger()
+        localLineBreaks = lineBreaks
         onState(SpeechState.LOADING)
         worker.execute {
             var producer: Thread? = null
@@ -125,7 +135,9 @@ class SpeechController(
                                     wav?.write(bytes, 0, count)
                                     bytesWritten += count; samples += count / 2
                                     check(bytesWritten <= 1024L * 1024 * 1024) { "Сеанс слишком длинный; заверши и продолжи новым" }
-                                    if (!queue.offer(Chunk(bytes, count, samples), 100, TimeUnit.MILLISECONDS)) {
+                                    val breaks = lineBreaks.getAndSet(0)
+                                    if (!queue.offer(Chunk(bytes, count, samples, breaks), 100, TimeUnit.MILLISECONDS)) {
+                                        lineBreaks.addAndGet(breaks)
                                         failed.set(true); error("STT не успевает: очередь аудио заполнена. Сеанс остановлен, без скрытого пропуска."); break
                                     }
                                 }
@@ -145,6 +157,11 @@ class SpeechController(
                             val event = decoder.accept(chunk.bytes, chunk.count)
                             lastEnd = chunk.endSamples
                             event.finalText?.let { publish(it, chunk.endSamples) }
+                            if (chunk.lineBreaks > 0) {
+                                publish(decoder.flushSegment(), chunk.endSamples)
+                                main.post { onPartial(""); onLineBreak(chunk.lineBreaks) }
+                                continue
+                            }
                             val now = android.os.SystemClock.elapsedRealtime()
                             if (event.partial != null && now - lastPartialTime >= if (detailed) 750 else 250) {
                                 lastPartialTime = now
@@ -166,6 +183,8 @@ class SpeechController(
                 main.post {
                     if (session == sessionId) {
                         focus?.let { audioManager.abandonAudioFocusRequest(it) }; focus = null
+                        localLineBreaks = null
+                        lineBreaks.getAndSet(0).takeIf { it > 0 }?.let(onLineBreak)
                         busy = false; onPartial(""); onState(SpeechState.STOPPED)
                     }
                 }
@@ -226,7 +245,10 @@ class SpeechController(
     private fun finishSystem(id: String) {
         if (session != id) return
         try { system?.destroy() } catch (_: Exception) { }
-        system = null; running = false; busy = false; onPartial(""); onState(SpeechState.STOPPED)
+        system = null; running = false; busy = false
+        if (systemLineBreaks > 0) onLineBreak(systemLineBreaks)
+        systemLineBreaks = 0
+        onPartial(""); onState(SpeechState.STOPPED)
     }
     fun stop(immediate: Boolean = false) {
         if (!busy) return
@@ -239,7 +261,7 @@ class SpeechController(
         } else try { microphone?.stop() } catch (_: Exception) { }
     }
     override fun close() { stop(true); worker.shutdown() }
-    private data class Chunk(val bytes: ByteArray, val count: Int, val endSamples: Long)
+    private data class Chunk(val bytes: ByteArray, val count: Int, val endSamples: Long, val lineBreaks: Int)
     companion object {
         private fun writeWavHeader(file: RandomAccessFile, bytes: Long) {
             fun little(value: Long, count: Int) { repeat(count) { index -> file.write(((value ushr (index * 8)) and 255).toInt()) } }

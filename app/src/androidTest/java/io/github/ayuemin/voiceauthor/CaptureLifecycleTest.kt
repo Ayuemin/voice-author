@@ -25,14 +25,21 @@ class CaptureLifecycleTest {
         copy("test-model", root)
         val started = CountDownLatch(1)
         val stopped = CountDownLatch(1)
+        val breaks = CountDownLatch(3)
         var error = ""
         val controller = SpeechController(context, {}, { _, _, _ -> }, { state ->
             if (state == SpeechState.RECORDING) started.countDown()
             if (state == SpeechState.STOPPED) stopped.countDown()
-        }, { error = it })
+        }, { error = it }, onLineBreak = { count -> repeat(count) { breaks.countDown() } })
         try {
             i.runOnMainSync { controller.startLocal(root, false, false) }
             assertTrue("Microphone did not start: $error", started.await(20, TimeUnit.SECONDS))
+            i.runOnMainSync {
+                assertTrue(controller.requestLineBreak(1))
+                assertTrue(controller.requestLineBreak(2))
+            }
+            assertTrue("Line breaks were not emitted from the live PCM stream: $error", breaks.await(10, TimeUnit.SECONDS))
+            assertTrue("Line breaks must not stop the microphone", controller.busy)
             i.runOnMainSync { controller.stop() }
             assertTrue("Microphone did not stop: $error", stopped.await(10, TimeUnit.SECONDS))
             assertFalse(controller.busy)

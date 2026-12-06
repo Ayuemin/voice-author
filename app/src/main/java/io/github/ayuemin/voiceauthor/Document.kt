@@ -20,6 +20,10 @@ class Document {
         segments += Segment(text = separator + value)
     }
 
+    fun appendLineBreak() {
+        segments += Segment(text = "\n", origin = "manual")
+    }
+
     fun edit(value: String) {
         val old = text
         if (value == old) return

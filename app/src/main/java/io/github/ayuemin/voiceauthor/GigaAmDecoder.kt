@@ -17,7 +17,7 @@ import kotlin.math.sqrt
  * a hard 15 s cap, so both memory and result latency stay bounded. Only stable
  * (final) text is returned; the tail is flushed by [finish].
  */
-class GigaAmDecoder(modelDirectory: File) : AutoCloseable {
+class GigaAmDecoder(modelDirectory: File) : PcmDecoder {
     private val recognizer: OfflineRecognizer
     private val buffer = FloatArray(MAX_SEGMENT_SAMPLES + SLACK_SAMPLES)
     private var bufferSize = 0
@@ -55,7 +55,7 @@ class GigaAmDecoder(modelDirectory: File) : AutoCloseable {
     }
 
     /** Appends PCM16 and returns stable text when a segment ends. */
-    fun accept(bytes: ByteArray, count: Int): DecodeEvent {
+    override fun accept(bytes: ByteArray, count: Int): DecodeEvent {
         check(!finished)
         require(count in 0..bytes.size && count % 2 == 0)
         if (count == 0) return DecodeEvent()
@@ -91,8 +91,13 @@ class GigaAmDecoder(modelDirectory: File) : AutoCloseable {
         return if (text.isEmpty()) DecodeEvent() else DecodeEvent(finalText = text)
     }
 
+    override fun flushSegment(): String {
+        check(!finished)
+        return flush(minimumSpeech = 1)
+    }
+
     /** Decodes the retained tail, releases native resources and returns its text. */
-    fun finish(): String {
+    override fun finish(): String {
         if (finished) return ""
         finished = true
         val text = flush()
@@ -111,8 +116,8 @@ class GigaAmDecoder(modelDirectory: File) : AutoCloseable {
         recognizer.release()
     }
 
-    private fun flush(): String {
-        if (bufferSize == 0 || speechSamples < MIN_SPEECH_SAMPLES) {
+    private fun flush(minimumSpeech: Int = MIN_SPEECH_SAMPLES): String {
+        if (bufferSize == 0 || speechSamples < minimumSpeech) {
             reset()
             return ""
         }

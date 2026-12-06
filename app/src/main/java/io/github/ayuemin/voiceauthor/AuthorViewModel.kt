@@ -93,6 +93,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }.also { it.invokeOnCompletion { writerScope.cancel() } }
     val speech = SpeechController(app, { partial = it }, { id, value, audio ->
+        partial = ""
         captureBook?.let { commitSpeech(it, id, value, audio) }
     }, { state ->
         capture = state
@@ -103,7 +104,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
             captureBook = null
             if (closing) writes.close()
         }
-    }, { error = it })
+    }, { error = it }, onLineBreak = { count -> captureBook?.let { appendLineBreaks(it, count) } })
 
     init {
         viewModelScope.launch {
@@ -185,6 +186,21 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         undo.clear(); redo.clear()
         changed(book, immediate = true)
     }
+    fun insertLineBreak(paragraph: Boolean = false) {
+        if (reading || capture == SpeechState.LOADING) return
+        val book = current ?: return
+        val count = if (paragraph) 2 else 1
+        if (!speech.requestLineBreak(count)) appendLineBreaks(book, count)
+    }
+
+    private fun appendLineBreaks(book: Notebook, count: Int) {
+        undo.addLast(book.document.segments.toList())
+        if (undo.size > 100) undo.removeFirst()
+        redo.clear()
+        repeat(count) { book.document.appendLineBreak() }
+        changed(book, immediate = true)
+    }
+
     fun startCapture() {
         val book = current ?: return
         if (isRecording) return

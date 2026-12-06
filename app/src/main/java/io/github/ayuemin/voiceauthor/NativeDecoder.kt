@@ -9,6 +9,7 @@ data class DecodeEvent(val partial: String? = null, val finalText: String? = nul
 
 interface PcmDecoder : AutoCloseable {
     fun accept(bytes: ByteArray, count: Int): DecodeEvent
+    fun flushSegment(): String
     fun finish(): String
 }
 
@@ -29,6 +30,13 @@ class NativeDecoder(modelDirectory: File, words: Boolean = false) : PcmDecoder {
         return if (recognizer.acceptWaveForm(bytes, count)) DecodeEvent(finalText = JSONObject(recognizer.result).optString("text"))
         else DecodeEvent(partial = JSONObject(recognizer.partialResult).optString("partial"))
     }
+    override fun flushSegment(): String {
+        check(!finished)
+        val text = JSONObject(recognizer.finalResult).optString("text")
+        recognizer.reset()
+        return text
+    }
+
     override fun finish(): String {
         if (finished) return ""
         finished = true

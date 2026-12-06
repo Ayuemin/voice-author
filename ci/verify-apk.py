@@ -6,7 +6,7 @@ from pathlib import Path
 import struct
 import zipfile
 
-apk = Path('app/build/outputs/apk/debug/app-debug.apk')
+apk = Path(os.environ.get('APK_FILE', 'app/build/outputs/apk/debug/app-debug.apk'))
 report = Path('app/build/apk-verification')
 report.mkdir(parents=True, exist_ok=True)
 sha = os.environ['GITHUB_SHA']
@@ -44,7 +44,7 @@ with zipfile.ZipFile(apk) as z:
             assert path in native_paths, f'Missing {path}'
     assert not any(name.endswith(('.onnx', '.gguf', '.wav', '.pcm')) for name in z.namelist())
 digest = hashlib.sha256(apk.read_bytes()).hexdigest()
-artifact = report / f'voice-author-{sha[:12]}.apk'
+artifact = report / os.environ.get('APK_ARTIFACT_NAME', f'voice-author-{sha[:12]}.apk')
 artifact.write_bytes(apk.read_bytes())
 (report / 'SHA256SUMS').write_text(f'{digest}  {artifact.name}\n')
 (report / 'apk-info.json').write_text(json.dumps({'sourceSha': sha, 'package': 'io.github.ayuemin.voiceauthor', 'bytes': apk.stat().st_size, 'sha256': digest, 'abis': sorted(abis), 'native': native}, indent=2) + '\n')

@@ -150,11 +150,19 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                 val rawCount = vm.current?.document?.correctionSnapshot()?.size ?: 0
                 val status = when { vm.capture == SpeechState.LOADING -> "Подготовка распознавания…"; vm.capture == SpeechState.RECORDING -> "● ${elapsed / 60}:${(elapsed % 60).toString().padStart(2, '0')} · ${if (vm.preferences.profile.startsWith("vosk") || vm.preferences.profile in setOf("android-device", "gigaam-v3")) "локально" else "системный сервис · возможна сеть"}"; else -> "${Regex("\\S+").findAll(vm.text).count()} слов · ${vm.text.length} знаков · черновых: $rawCount" }
                 Text(if (vm.partial.isNotBlank()) "Гипотеза: ${vm.partial.take(120)}" else status, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 3.dp), maxLines = 2, style = MaterialTheme.typography.labelSmall)
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { if (vm.correcting) vm.cancelCorrection() else { selectedCorrection = null; confirm = "correct" } }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (vm.correcting) "Отменить" else "Обработать") }
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { if (vm.correcting) vm.cancelCorrection() else { selectedCorrection = null; confirm = "correct" } },
+                        modifier = Modifier.semantics { contentDescription = if (vm.correcting) "Отменить обработку" else "Обработать текст" }) {
+                        Text(if (vm.correcting) "×" else "🧠", fontSize = 21.sp)
+                    }
                     IconButton(onClick = { vm.panel = "format" }, modifier = Modifier.semantics { contentDescription = "Форматирование" }) { Text("Aa") }
                     IconButton(onClick = { vm.panel = "suggestions" }, modifier = Modifier.semantics { contentDescription = "Замечания" }) { Text("!${vm.current?.suggestions?.size?.takeIf { it > 0 } ?: ""}") }
                     Spacer(Modifier.weight(1f))
+                    val breaksEnabled = !vm.reading && vm.capture != SpeechState.LOADING
+                    IconButton(onClick = { vm.insertLineBreak() }, enabled = breaksEnabled,
+                        modifier = Modifier.semantics { contentDescription = "Новая строка" }) { Text("↵", fontSize = 24.sp) }
+                    IconButton(onClick = { vm.insertLineBreak(paragraph = true) }, enabled = breaksEnabled,
+                        modifier = Modifier.semantics { contentDescription = "Новый абзац" }) { Text("¶", fontSize = 23.sp) }
                     FilledIconButton(onClick = { if (vm.isRecording) vm.stopCapture() else requestMicrophone() }, modifier = Modifier.size(56.dp).testTag("record").semantics { contentDescription = if (vm.isRecording) "Пауза записи" else "Начать запись" }) {
                         if (vm.capture == SpeechState.LOADING) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                         else if (vm.isRecording) Text("Ⅱ", fontSize = 24.sp)
