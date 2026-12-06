@@ -76,13 +76,20 @@ class GigaAmDecoder(modelDirectory: File) : PcmDecoder {
             trailingSilenceSamples = 0
         } else {
             trailingSilenceSamples += samples
+            if (speechSamples == 0 && bufferSize >= DISCARD_SILENCE_SAMPLES) {
+                // Do not feed seconds of silence to the encoder or let them consume
+                // the segment cap. Keep the recent onset in case it is quiet.
+                buffer.copyInto(buffer, 0, bufferSize - PRE_ROLL_SAMPLES, bufferSize)
+                bufferSize = PRE_ROLL_SAMPLES
+                trailingSilenceSamples = PRE_ROLL_SAMPLES
+            }
         }
 
         val pause = speechSamples >= MIN_SPEECH_SAMPLES && trailingSilenceSamples >= TRAILING_SILENCE_SAMPLES
         // Hard cap: never let one utterance grow past MAX_SEGMENT_SAMPLES (~15 s).
         if (!pause && bufferSize < MAX_SEGMENT_SAMPLES) return DecodeEvent()
 
-        // Drop long stretches of pure silence instead of decoding or retaining them.
+        // At the cap, discard stretches containing almost no audible speech.
         if (speechSamples < MIN_SPEECH_SAMPLES && trailingSilenceSamples >= DISCARD_SILENCE_SAMPLES) {
             reset()
             return DecodeEvent()
@@ -152,6 +159,7 @@ class GigaAmDecoder(modelDirectory: File) : PcmDecoder {
         const val MIN_SPEECH_SAMPLES = SAMPLE_RATE * 15 / 100
         const val TRAILING_SILENCE_SAMPLES = SAMPLE_RATE * 45 / 100
         const val DISCARD_SILENCE_SAMPLES = 2 * SAMPLE_RATE
+        const val PRE_ROLL_SAMPLES = SAMPLE_RATE / 2
         const val SILENCE_RMS = 0.006f
         val WHITESPACE = Regex("\\s+")
     }

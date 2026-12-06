@@ -2,6 +2,8 @@ package io.github.ayuemin.voiceauthor
 
 import android.icu.text.BreakIterator
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
@@ -14,6 +16,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.onFocusChanged
+import kotlinx.coroutines.delay
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -29,6 +36,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+
+internal const val IDLE_DISMISS_MS = 10_000L
 
 class EditorActions {
     var selection = TextRange.Zero
@@ -66,6 +75,18 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
     val ink = MaterialTheme.colorScheme.onBackground
     val accent = MaterialTheme.colorScheme.primary
     val draft = MaterialTheme.colorScheme.onSurfaceVariant
+    val focusManager = LocalFocusManager.current
+    var editorFocused by remember { mutableStateOf(false) }
+    var pointerDown by remember { mutableStateOf(false) }
+    var inputGeneration by remember { mutableIntStateOf(0) }
+    val composing = field.composition != null
+    LaunchedEffect(editorFocused, pointerDown, composing, inputGeneration) {
+        if (editorFocused && !pointerDown && !composing) {
+            delay(IDLE_DISMISS_MS)
+            // Focus loss hides Compose's cursor handle without touching text or capture.
+            focusManager.clearFocus()
+        }
+    }
     val carriage = MaterialTheme.colorScheme.surfaceVariant
     val rail = MaterialTheme.colorScheme.outline
     val textStyle = TextStyle(color = ink, fontSize = p.fontSize.sp, lineHeight = (p.fontSize * p.lineHeight).sp,
@@ -81,6 +102,8 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
         }
         field = next
         actions.selection = next.selection
+        // Dictation updates `field` directly, so they do not postpone idle dismissal.
+        if (next != old) inputGeneration++
     }
     actions.selection = field.selection
     actions.wrap = { before, after ->
@@ -164,7 +187,21 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
             val viewport = maxHeight
             val striking = animationEnabled && follow && targetStart in field.text.indices && (animating || vm.isRecording)
             val anchor = if (striking) targetStart else field.text.length
-            Box(Modifier.fillMaxSize().verticalScroll(scroll, reverseScrolling = true).padding(horizontal = 24.dp)) {
+            Box(Modifier.fillMaxSize().verticalScroll(scroll, reverseScrolling = true).padding(horizontal = 24.dp)
+                .pointerInput(Unit) {
+                    // Observe without consuming: cursor placement and scrolling keep their own gestures.
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        pointerDown = true
+                        inputGeneration++
+                        try {
+                            while (awaitPointerEvent(PointerEventPass.Initial).changes.any { it.pressed }) { /* wait for release */ }
+                        } finally {
+                            pointerDown = false
+                        }
+                    }
+                }
+            ) {
             BasicTextField(
                 value = field, onValueChange = { update(it) }, textStyle = textStyle,
                 cursorBrush = SolidColor(if (animating) Color.Transparent else accent),
@@ -182,7 +219,7 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
                     } else child.height
                     val height = maxOf(viewport.roundToPx(), top + lineBottom + reserve)
                     layout(child.width, height) { child.placeRelative(0, height - reserve - lineBottom) }
-                }.testTag("editor").semantics { contentDescription = "Markdown-редактор" }
+                }.testTag("editor").onFocusChanged { editorFocused = it.isFocused }.semantics { contentDescription = "Markdown-редактор" }
                     .onGloballyPositioned { editorCoordinates = it }.drawWithContent {
                     drawContent()
                     val result = textLayout
