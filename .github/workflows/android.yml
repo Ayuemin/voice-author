@@ -1,7 +1,7 @@
 name: Android
 on:
   push:
-    branches: [main, feat/test-apk]
+    branches: [main, feat/test-apk, feat/gigaam-local]
   workflow_dispatch:
 permissions:
   contents: read

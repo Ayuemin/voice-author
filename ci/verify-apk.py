@@ -37,7 +37,11 @@ with zipfile.ZipFile(apk) as z:
         assert alignments
         native.append({'path': name, 'sha256': hashlib.sha256(data).hexdigest(), 'loadAlignments': alignments})
     assert abis == {'arm64-v8a', 'x86_64'}, abis
-    assert len(native) >= 4
+    native_paths = {entry['path'] for entry in native}
+    for abi in abis:
+        for library in ('libsherpa-onnx-jni.so', 'libvosk.so'):
+            path = f'lib/{abi}/{library}'
+            assert path in native_paths, f'Missing {path}'
     assert not any(name.endswith(('.onnx', '.gguf', '.wav', '.pcm')) for name in z.namelist())
 digest = hashlib.sha256(apk.read_bytes()).hexdigest()
 artifact = report / f'voice-author-{sha[:12]}.apk'
