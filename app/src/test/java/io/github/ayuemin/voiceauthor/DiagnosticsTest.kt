@@ -127,19 +127,32 @@ class DiagnosticsTest {
         assertTrue(store().render().contains("stage=schema_check"))
     }
 
-    @Test fun callTimeoutIsNotReportedAsUserCancellation() {
+    @Test fun userCanCancelAnUnboundedWait() {
         val journal = store()
-        MockWebServer().use { server ->
-            server.enqueue(MockResponse().setHeadersDelay(2, java.util.concurrent.TimeUnit.SECONDS))
-            val d = Document().apply { appendSpeech("1", "тест") }
-            val trace = CorrectionTrace { stage, code, status, elapsed -> journal.record(stage, code, status, elapsed) }
-            assertThrows(java.io.InterruptedIOException::class.java) {
-                CorrectionClient(allowLoopbackHttpForTests = true, trace = trace).correct(
-                    CorrectionSettings(server.url("/v1").toString(), "m", "", timeoutSeconds = 1),
-                    CorrectionRequest(d.correctionSnapshot()))
+        val io = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val timeoutUnit = java.util.concurrent.TimeUnit.SECONDS
+        try {
+            MockWebServer().use { server ->
+                server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+                val d = Document().apply { appendSpeech("1", "тест") }
+                val trace = CorrectionTrace { stage, code, status, elapsed -> journal.record(stage, code, status, elapsed) }
+                val cancellation = CorrectionCancellation()
+                val settings = CorrectionSettings(server.url("/v1").toString(), "m", "")
+                val request = CorrectionRequest(d.correctionSnapshot())
+                val client = CorrectionClient(allowLoopbackHttpForTests = true, trace = trace)
+                val result = io.submit<Throwable?> { runCatching { client.correct(settings, request, cancellation) }.exceptionOrNull() }
+                try {
+                    assertEquals("/v1/chat/completions", server.takeRequest(5, timeoutUnit)?.path)
+                } finally { cancellation.cancel() }
+                assertTrue(result.get(5, timeoutUnit) is java.util.concurrent.CancellationException)
+                assertFalse(journal.render().contains("code=timeout"))
+                // A cancelled operation must not open another HTTP request.
+                assertThrows(java.util.concurrent.CancellationException::class.java) {
+                    client.correct(settings, request, cancellation)
+                }
+                assertEquals(1, server.requestCount)
             }
-        }
-        assertTrue(journal.render().contains("stage=transport_start code=timeout"))
+        } finally { io.shutdownNow() }
     }
 
     /** End to end: a failing request records a classified stage, never the exception text. */

@@ -276,7 +276,7 @@ private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Lo
     OutlinedTextField(p.correctionModel, { p = p.copy(correctionModel = it) }, label = { Text("Модель корректора") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
     OutlinedTextField(key, { key = it }, label = { Text("API-ключ · Android Keystore") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true)
     TextButton(onClick = { key = "" }) { Text("Очистить ключ при сохранении") }
-    OutlinedTextField(p.timeout.toString(), { value -> value.toIntOrNull()?.let { p = p.copy(timeout = it.coerceIn(1, 120)) } }, label = { Text("Таймаут, секунды (1–120)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+    Text("У ожидания ответа модели нет лимита. Чтобы остановить обработку, нажми кнопку отмены в редакторе.", style = MaterialTheme.typography.bodySmall)
     OutlinedTextField(p.userPrompt, { p = p.copy(userPrompt = it.take(2000)) }, label = { Text("Дополнительная инструкция (без отмены защиты)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
     OutlinedTextField(p.authorWords, { p = p.copy(authorWords = it) }, label = { Text("Авторские слова · по одному в строке") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
     OutlinedTextField(p.technicalWords, { p = p.copy(technicalWords = it) }, label = { Text("Технические термины · слово=написание") }, modifier = Modifier.fillMaxWidth(), minLines = 3)

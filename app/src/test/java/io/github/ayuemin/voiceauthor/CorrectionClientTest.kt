@@ -13,16 +13,18 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class) @Config(sdk = [35])
 class CorrectionClientTest {
-    @Test fun delayedHeadersRespectConfiguredTimeoutAndBodyExcludesAudioAndSecrets() {
+    @Test fun delayedResponseIgnoresReadAndCallDeadlinesAndRequestExcludesAudioAndSecrets() {
         MockWebServer().use { server ->
             val target = Segment(id = "s1", text = "прога толковая")
             val responseJson = """{"schemaVersion":1,"requestId":"request-1","baseRevision":0,"edits":[{"segmentId":"s1","text":"Прога толковая."}],"suggestions":[]}"""
             val completion = JSONObject().put("choices", org.json.JSONArray().put(JSONObject().put("message", JSONObject().put("content", responseJson))))
-            // Reproduce the shorter default read limit without making the test wait ten seconds.
-            server.enqueue(MockResponse().setHeadersDelay(350, TimeUnit.MILLISECONDS).setBody(completion.toString()))
-            val shortRead = OkHttpClient.Builder().readTimeout(100, TimeUnit.MILLISECONDS).build()
-            val result = CorrectionClient(shortRead, allowLoopbackHttpForTests = true).correct(
-                CorrectionSettings(server.url("/v1").toString(), "test-model", "synthetic-secret", timeoutSeconds = 3), CorrectionRequest(listOf(target), "request-1")
+            // Delays exceed both inherited limits, without slowing the suite by minutes.
+            server.enqueue(MockResponse().setHeadersDelay(350, TimeUnit.MILLISECONDS)
+                .setBodyDelay(350, TimeUnit.MILLISECONDS).setBody(completion.toString()))
+            val shortLimits = OkHttpClient.Builder().readTimeout(100, TimeUnit.MILLISECONDS)
+                .callTimeout(100, TimeUnit.MILLISECONDS).build()
+            val result = CorrectionClient(shortLimits, allowLoopbackHttpForTests = true).correct(
+                CorrectionSettings(server.url("/v1").toString(), "test-model", "synthetic-secret"), CorrectionRequest(listOf(target), "request-1")
             )
             assertEquals("Прога толковая.", result.edits["s1"])
             val received = server.takeRequest()

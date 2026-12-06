@@ -60,6 +60,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     private val secretStore = SecretStore(app)
+    private var activeCorrection: CorrectionCancellation? = null
     private val correction = CorrectionClient(trace = CorrectionTrace { stage, code, status, elapsed ->
         diagnostics.record(stage, code, status, elapsed)
     })
@@ -294,12 +295,15 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         book.requestState = "processing"
         changed(book, immediate = true)
         val request = CorrectionRequest(targets, baseRevision = book.revision, context = book.document.segments.lastOrNull { it.processed }?.text.orEmpty())
-        val settings = CorrectionSettings(preferences.endpoint, preferences.correctionModel, key, preferences.timeout, preferences.userPrompt)
+        val settings = CorrectionSettings(preferences.endpoint, preferences.correctionModel, key, preferences.userPrompt)
         val dictionary = preferences.protectedWords()
+        val cancellation = CorrectionCancellation()
+        activeCorrection = cancellation
         correcting = true
         viewModelScope.launch {
             try {
-                val result = withContext(Dispatchers.IO) { correction.correct(settings, request) }
+                val result = withContext(Dispatchers.IO) { correction.correct(settings, request, cancellation) }
+                cancellation.check()
                 if (!request.targets.all { target -> book.document.segments.find { it.id == target.id } == target }) {
                     diagnostics.record(DiagnosticStage.APPLY, DiagnosticCode.CONFLICT)
                     book.requestState = "error"
@@ -329,6 +333,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: CancellationException) {
                 book.requestState = "interrupted"
                 diagnostics.record(DiagnosticStage.CANCEL, DiagnosticCode.CANCELLED)
+                error = "Обработка отменена. Текст сохранён."
                 throw e
             } catch (e: Exception) {
                 book.requestState = "error"
@@ -342,10 +347,14 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
                     else -> "Проверь настройки или формат ответа корректора."
                 }
                 error = "$detail Текст не изменён. Подробности — в «Диагностике»."
-            } finally { correcting = false; changed(book, immediate = true) }
+            } finally { activeCorrection = null; correcting = false; changed(book, immediate = true) }
         }
     }
-    fun cancelCorrection() { diagnostics.record(DiagnosticStage.CANCEL, DiagnosticCode.STARTED); correction.cancel() }
+    fun cancelCorrection() {
+        val active = activeCorrection ?: return
+        diagnostics.record(DiagnosticStage.CANCEL, DiagnosticCode.STARTED)
+        active.cancel()
+    }
     fun noteCurrent(note: TextSuggestion): Boolean {
         val s = current?.document?.segments?.find { it.id == note.segmentId } ?: return false
         return s.revision == note.revision && note.start >= 0 && note.end <= s.text.length && s.text.substring(note.start, note.end) == note.original
@@ -467,7 +476,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
     }
     override fun onCleared() {
         closing = true; current?.let { it.checkpoint("Выход"); saveNow(it) }
-        correction.cancel(); speech.close(); stopPlayback()
+        activeCorrection?.cancel(); speech.close(); stopPlayback()
         if (!speech.busy) writes.close()
         super.onCleared()
     }

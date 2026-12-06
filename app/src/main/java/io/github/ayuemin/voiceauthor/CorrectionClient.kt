@@ -1,5 +1,6 @@
 package io.github.ayuemin.voiceauthor
 
+import kotlinx.coroutines.CancellationException
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -12,7 +13,7 @@ import org.json.JSONTokener
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-data class CorrectionSettings(val baseUrl: String, val model: String, val key: String, val timeoutSeconds: Int = 60, val userPrompt: String = "")
+data class CorrectionSettings(val baseUrl: String, val model: String, val key: String, val userPrompt: String = "")
 data class CorrectionRequest(val targets: List<Segment>, val requestId: String = UUID.randomUUID().toString(), val baseRevision: Long = 0, val context: String = "")
 data class TextSuggestion(val segmentId: String, val start: Int, val end: Int, val original: String, val replacement: String, val reason: String, val category: String, val revision: Long)
 data class CorrectionResult(val edits: Map<String, String>, val suggestions: List<TextSuggestion>)
@@ -20,14 +21,24 @@ data class CorrectionResult(val edits: Map<String, String>, val suggestions: Lis
 /** Non-2xx answer; carries only the status code so failures stay diagnosable without a body. */
 class CorrectionHttpException(val status: Int) : Exception("Корректор: HTTP $status")
 
+// One token per operation, created before the IO coroutine starts. An early cancel
+// stays effective even if the HTTP call has not been created yet.
+class CorrectionCancellation {
+    @Volatile private var cancelled = false
+    private var active: Call? = null
+
+    @Synchronized fun cancel() { cancelled = true; active?.cancel() }
+    fun check() { if (cancelled) throw CancellationException("Обработка отменена") }
+    @Synchronized internal fun attach(call: Call) { check(); active = call }
+    @Synchronized internal fun detach() { active = null }
+}
+
 class CorrectionClient(
     private val client: OkHttpClient = OkHttpClient(),
     private val allowLoopbackHttpForTests: Boolean = false,
     private val trace: CorrectionTrace = CorrectionTrace.NONE,
 ) {
-    @Volatile private var active: Call? = null
-    @Volatile private var userCancelled: Call? = null
-    fun correct(settings: CorrectionSettings, request: CorrectionRequest): CorrectionResult {
+    fun correct(settings: CorrectionSettings, request: CorrectionRequest, cancellation: CorrectionCancellation = CorrectionCancellation()): CorrectionResult {
         val started = System.nanoTime()
         var phase = DiagnosticStage.ENDPOINT_CHECK
         var status: Int? = null
@@ -38,8 +49,10 @@ class CorrectionClient(
         }
         emit(phase, null, DiagnosticCode.STARTED)
         try {
-            return execute(settings, request, ::emit)
+            cancellation.check()
+            return execute(settings, request, cancellation, ::emit).also { cancellation.check() }
         } catch (error: Exception) {
+            cancellation.check()
             val code = if (phase in setOf(DiagnosticStage.RESPONSE_PARSE, DiagnosticStage.SCHEMA_CHECK) &&
                 (error is IllegalArgumentException || error is IllegalStateException)) DiagnosticCode.INVALID_RESPONSE
                 else DiagnosticsClassifier.classify(error)
@@ -47,7 +60,7 @@ class CorrectionClient(
             throw error
         }
     }
-    private fun execute(settings: CorrectionSettings, request: CorrectionRequest, stage: (DiagnosticStage, Int?, DiagnosticCode) -> Unit): CorrectionResult {
+    private fun execute(settings: CorrectionSettings, request: CorrectionRequest, cancellation: CorrectionCancellation, stage: (DiagnosticStage, Int?, DiagnosticCode) -> Unit): CorrectionResult {
         require(request.targets.isNotEmpty()) { "Нет необработанных фрагментов" }
         require(settings.model.isNotBlank()) { "Укажи модель корректора" }
         val base = settings.baseUrl.trimEnd('/').toHttpUrl()
@@ -63,16 +76,15 @@ class CorrectionClient(
             .put(JSONObject().put("role", "user").put("content", data.toString())))
         val bytes = body.toString().toByteArray()
         require(bytes.size <= 256 * 1024) { "Слишком большой запрос; обработай текст частями" }
-        val timeout = settings.timeoutSeconds.coerceIn(1, 120).toLong()
-        // Waiting for completion headers is a read. OkHttp's default read limit (10 s)
-        // would otherwise cut off a slow model before the configured overall deadline.
+        // A completion may take arbitrarily long. Leave connect/write limits intact,
+        // but only the user or server should end an established wait for the response.
         val http = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-            .readTimeout(timeout, TimeUnit.SECONDS)
-            .callTimeout(timeout, TimeUnit.SECONDS).build()
+            .readTimeout(0, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS).build()
         val builder = Request.Builder().url(url).post(bytes.toRequestBody("application/json; charset=utf-8".toMediaType()))
         if (settings.key.isNotBlank()) builder.header("Authorization", "Bearer ${settings.key}")
         val call = http.newCall(builder.build())
-        active = call
+        cancellation.attach(call)
         stage(DiagnosticStage.TRANSPORT_START, null, DiagnosticCode.STARTED)
         try {
             return call.execute().use { response ->
@@ -131,15 +143,8 @@ class CorrectionClient(
                 stage(DiagnosticStage.SCHEMA_CHECK, status, DiagnosticCode.OK)
                 CorrectionResult(edits, suggestions)
             }
-        } catch (e: java.io.IOException) {
-            if (userCancelled === call) throw kotlinx.coroutines.CancellationException("Запрос отменён").also { it.initCause(e) }
-            throw e
-        } finally {
-            if (active === call) active = null
-            if (userCancelled === call) userCancelled = null
-        }
+        } finally { cancellation.detach() }
     }
-    fun cancel() { active?.let { userCancelled = it; it.cancel() } }
     private fun fields(json: JSONObject, expected: Set<String>) { require(json.keys().asSequence().toSet() == expected) { "Неверная JSON-схема" } }
     companion object {
         private val SYSTEM_PROMPT = """
