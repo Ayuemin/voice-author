@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Cutouts keep the waveform visible when Android tints the whole glyph. -->
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M41,31H60V42H71V63H37V35Q37,31 41,31Z
+            M43,47.5H45L49,41L53.4,50.4L55.2,47.5H65V50.5H57L52.8,57L48.7,47.2L46.7,50.5H43Z
+            M43,58H61V61H43Z
+            M35,65H73Q76,65 76,68V73Q76,76 73,76H35Q32,76 32,73V68Q32,65 35,65Z
+            M46,69.2H62V71.8H46Z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.8"
+        android:strokeLineCap="round" android:pathData="M29,68V73M79,68V73" />
+</vector>
