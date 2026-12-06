@@ -9,6 +9,21 @@ import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class) @Config(sdk = [35])
 class PreferencesTest {
+    @Test fun previousPromptSurvivesUpgradeAndNewPromptPersistsSeparately() {
+        val context = RuntimeEnvironment.getApplication()
+        val preferences = context.getSharedPreferences("settings", 0)
+        preferences.edit().putString("json", """{"userPrompt":"Учитывай паузы"}""").commit()
+        try {
+            val migrated = AppPreferences.read(context)
+            assertEquals("Учитывай паузы", migrated.userPrompt)
+            assertEquals("", migrated.suggestionPrompt)
+            migrated.copy(suggestionPrompt = "Отмечай только оговорки").save(context)
+            val reloaded = AppPreferences.read(context)
+            assertEquals("Учитывай паузы", reloaded.userPrompt)
+            assertEquals("Отмечай только оговорки", reloaded.suggestionPrompt)
+        } finally { preferences.edit().clear().commit() }
+    }
+
     @Test fun nondefaultProfileThemeAndDictionaryPersistWithoutCreatingNetworkFallback() {
         val context = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("settings", 0).edit().clear().commit()

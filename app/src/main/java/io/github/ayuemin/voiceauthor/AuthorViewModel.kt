@@ -295,7 +295,8 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         book.requestState = "processing"
         changed(book, immediate = true)
         val request = CorrectionRequest(targets, baseRevision = book.revision, context = book.document.segments.lastOrNull { it.processed }?.text.orEmpty())
-        val settings = CorrectionSettings(preferences.endpoint, preferences.correctionModel, key, preferences.userPrompt)
+        val settings = CorrectionSettings(preferences.endpoint, preferences.correctionModel, key,
+            userPrompt = preferences.userPrompt, suggestionPrompt = preferences.suggestionPrompt)
         val dictionary = preferences.protectedWords()
         val cancellation = CorrectionCancellation()
         activeCorrection = cancellation
