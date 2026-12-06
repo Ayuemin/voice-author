@@ -80,7 +80,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val editor = remember(vm.current?.id) { EditorActions() }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.startCapture() else { vm.error = "Микрофон не разрешён. Редактор и документы доступны без него." } }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.startCapture() else vm.microphoneDenied() }
     fun requestMicrophone() {
         vm.reading = false
         if (vm.preferences.profile.startsWith("android-system")) confirm = "system-network"

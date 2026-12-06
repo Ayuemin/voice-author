@@ -48,6 +48,7 @@ class SpeechController(
     @Volatile private var microphone: AudioRecord? = null
     private var system: SpeechRecognizer? = null
     private var systemEngine = SpeechDiagnostic.Engine.ANDROID_SYSTEM
+    private var systemStartedAt = 0L
     private var localLineBreaks: AtomicInteger? = null
     private var systemLineBreaks = 0
 
@@ -196,7 +197,7 @@ class SpeechController(
                     publish(tail, lastEnd)
                 }
             } catch (_: OutOfMemoryError) { failed.set(true); report(SpeechDiagnostic.Phase.ERROR_OUT_OF_MEMORY); error("Недостаточно памяти для модели. Выбери другой пакет или профиль; текст сохранён") }
-            catch (e: Exception) { failed.set(true); report(SpeechDiagnostic.Phase.ERROR_DECODER, android.os.SystemClock.elapsedRealtime() - startedAt); error(e.message?.takeIf { !it.contains('/') }?.take(140) ?: "Ошибка локального STT; проверь совместимость модели. Автопереключения нет.") }
+            catch (e: Exception) { failed.set(true); report(SpeechDiagnostic.Phase.ERROR_DECODER); error(e.message?.takeIf { !it.contains('/') }?.take(140) ?: "Ошибка локального STT; проверь совместимость модели. Автопереключения нет.") }
             catch (_: LinkageError) { failed.set(true); report(SpeechDiagnostic.Phase.ERROR_NATIVE_LOAD); error("Нативный движок не загрузился на этом ABI; автоматического сетевого fallback нет") }
             finally {
                 report(SpeechDiagnostic.Phase.STOPPED, durationMs = android.os.SystemClock.elapsedRealtime() - startedAt, count = decodedSegments)
@@ -229,13 +230,14 @@ class SpeechController(
         val startedAt = android.os.SystemClock.elapsedRealtime()
         busy = true; running = true; session = UUID.randomUUID().toString()
         val id = session
+        systemEngine = engine
+        systemStartedAt = startedAt
         onState(SpeechState.LOADING)
         try {
             val recognizer = if (onDevice && Build.VERSION.SDK_INT >= 31) SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
             else if (component != null) SpeechRecognizer.createSpeechRecognizer(context, ComponentName.unflattenFromString(component) ?: throw IllegalArgumentException("Неверный системный компонент"))
             else SpeechRecognizer.createSpeechRecognizer(context)
             system = recognizer
-            systemEngine = engine
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, language).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, onDevice)
@@ -263,6 +265,7 @@ class SpeechController(
                     override fun onSupportResult(support: RecognitionSupport) {
                         if (!busy || session != id || !running) return
                         if (onDevice && support.installedOnDeviceLanguages.isNotEmpty() && support.installedOnDeviceLanguages.none { it.equals(language, true) || it.substringBefore('-').equals(language.substringBefore('-'), true) }) {
+                            diagnose(SpeechDiagnostic(engine, SpeechDiagnostic.Phase.ERROR_SYSTEM_START))
                             onError("В on-device не установлен выбранный язык. Загрузи его в настройках Android."); finishSystem(id)
                         } else listen()
                     }
@@ -274,7 +277,7 @@ class SpeechController(
     }
     private fun finishSystem(id: String) {
         if (session != id) return
-        diagnose(SpeechDiagnostic(systemEngine, SpeechDiagnostic.Phase.STOPPED))
+        diagnose(SpeechDiagnostic(systemEngine, SpeechDiagnostic.Phase.STOPPED, android.os.SystemClock.elapsedRealtime() - systemStartedAt))
         try { system?.destroy() } catch (_: Exception) { }
         system = null; running = false; busy = false
         if (systemLineBreaks > 0) onLineBreak(systemLineBreaks)

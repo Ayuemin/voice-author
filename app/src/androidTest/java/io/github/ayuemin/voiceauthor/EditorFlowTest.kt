@@ -32,5 +32,12 @@ class EditorFlowTest {
         compose.onNodeWithContentDescription("Меню").performClick()
         compose.onNodeWithText("Экспорт").assertExists()
         compose.onNodeWithText("Форматирование").assertExists()
+        compose.runOnIdle { compose.activity.author.microphoneDenied() }
+        compose.onNodeWithText("Диагностика").performScrollTo().performClick()
+        compose.onNodeWithText("Выгрузить в файл").assertIsEnabled()
+        compose.onNodeWithText("Скопировать в буфер обмена").assertIsEnabled()
+        compose.onNodeWithText("Очистить").assertIsEnabled()
+        compose.onNodeWithText("Очистить").performClick()
+        compose.onNodeWithText("Очистить журнал диагностики?").assertIsDisplayed()
     }
 }

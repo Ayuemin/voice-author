@@ -33,6 +33,7 @@ enum class DiagnosticStage(val token: String) {
     CANCEL("cancel"),
     ERROR("error"),
     SPEECH("speech"),
+    CAPTURE_PREFLIGHT("capture_preflight"),
     GIGAAM_INSTALL("gigaam_install"),
     VOSK_INSTALL("vosk_install"),
     MODEL_DELETE("model_delete"),
@@ -53,6 +54,7 @@ enum class DiagnosticCode(val token: String) {
     DNS("dns"),
     CONNECT("connect"),
     OUT_OF_MEMORY("out_of_memory"),
+    PERMISSION("permission"),
     CANCELLED("cancelled"),
     TIMEOUT("timeout"),
     NETWORK("network"),
@@ -108,7 +110,9 @@ class DiagnosticsStore(
     private val executor: Executor = Executor { it.run() },
 ) {
     private val lock = Any()
-    private val entries = ArrayDeque<DiagnosticEntry>()
+    private val entries = ArrayDeque<String>()
+    // Each entry includes one delimiter byte; the final delimiter is not rendered.
+    private var bytesWithDelimiters = 0
     private var dirty = false
     private var scheduled = false
 
@@ -138,13 +142,13 @@ class DiagnosticsStore(
     }
 
     private fun append(entry: DiagnosticEntry) = synchronized(lock) {
-        entries.addLast(entry)
-        trim()
+        appendLine(format(entry))
         scheduleWrite()
     }
 
     fun clear() = synchronized(lock) {
         entries.clear()
+        bytesWithDelimiters = 0
         scheduleWrite()
     }
 
@@ -168,11 +172,15 @@ class DiagnosticsStore(
 
     fun count(): Int = synchronized(lock) { entries.size }
 
-    fun render(): String = synchronized(lock) { entries.joinToString("\n") { format(it) } }
+    fun render(): String = synchronized(lock) { entries.joinToString("\n") }
 
-    private fun trim() {
-        while (entries.size > maxEntries) entries.removeFirst()
-        while (entries.isNotEmpty() && render().toByteArray(Charsets.UTF_8).size > maxBytes) entries.removeFirst()
+    private fun appendLine(line: String) {
+        // format() emits only ASCII: timestamp, enum tokens and numbers.
+        entries.addLast(line)
+        bytesWithDelimiters += line.length + 1
+        while (entries.isNotEmpty() && (entries.size > maxEntries || bytesWithDelimiters - 1 > maxBytes)) {
+            bytesWithDelimiters -= entries.removeFirst().length + 1
+        }
     }
 
     private fun format(entry: DiagnosticEntry): String = buildString {
@@ -209,12 +217,15 @@ class DiagnosticsStore(
 
     private fun load() {
         try {
-            AtomicFile(file).openRead().bufferedReader().useLines { lines ->
-                lines.forEach { line -> parse(line)?.let { entries.addLast(it) } }
+            AtomicFile(file).openRead().use { input ->
+                if (input.channel.size() > maxBytes) return
+                input.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { line -> parse(line)?.let { appendLine(format(it)) } }
+                }
             }
-            trim()
         } catch (_: Exception) {
             entries.clear()
+            bytesWithDelimiters = 0
         }
     }
 

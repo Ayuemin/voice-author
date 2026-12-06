@@ -18,8 +18,12 @@ import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-private val diagnosticsWriter = Executors.newSingleThreadExecutor { task ->
-    Thread(task, "voice-author-diagnostics").apply { isDaemon = true }
+private object AppDiagnostics {
+    private val writer = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "voice-author-diagnostics").apply { isDaemon = true }
+    }
+    private val stores = mutableMapOf<File, DiagnosticsStore>()
+    @Synchronized fun open(file: File): DiagnosticsStore = stores.getOrPut(file) { DiagnosticsStore(file, executor = writer) }
 }
 
 class AuthorViewModel(application: Application) : AndroidViewModel(application) {
@@ -60,7 +64,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         diagnostics.record(stage, code, status, elapsed)
     })
     /** Local, bounded diagnostics journal. Never transmitted automatically. */
-    val diagnostics = DiagnosticsStore(File(app.filesDir, "diagnostics.log"), executor = diagnosticsWriter)
+    private val diagnostics = AppDiagnostics.open(File(app.filesDir, "diagnostics.log"))
     private fun beginDiagnostic(stage: DiagnosticStage): Long {
         diagnostics.record(stage, DiagnosticCode.STARTED)
         return System.nanoTime()
@@ -256,6 +260,10 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
             p.profile.startsWith("android-system") -> speech.startSystem(false, p.profile.substringAfter(':', "").ifBlank { null }, p.language)
             else -> { captureBook = null; error = "Сначала явно выбери STT-профиль"; panel = "models" }
         }
+    }
+    fun microphoneDenied() {
+        diagnostics.record(DiagnosticStage.CAPTURE_PREFLIGHT, DiagnosticCode.PERMISSION)
+        error = "Микрофон не разрешён. Редактор и документы доступны без него."
     }
     fun stopCapture() { speech.stop() }
     fun onBackground() {
