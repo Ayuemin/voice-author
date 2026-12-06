@@ -25,10 +25,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -150,25 +147,19 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                 val rawCount = vm.current?.document?.correctionSnapshot()?.size ?: 0
                 val status = when { vm.capture == SpeechState.LOADING -> "Подготовка распознавания…"; vm.capture == SpeechState.RECORDING -> "● ${elapsed / 60}:${(elapsed % 60).toString().padStart(2, '0')} · ${if (vm.preferences.profile.startsWith("vosk") || vm.preferences.profile in setOf("android-device", "gigaam-v3")) "локально" else "системный сервис · возможна сеть"}"; else -> "${Regex("\\S+").findAll(vm.text).count()} слов · ${vm.text.length} знаков · черновых: $rawCount" }
                 Text(if (vm.partial.isNotBlank()) "Гипотеза: ${vm.partial.take(120)}" else status, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 3.dp), maxLines = 2, style = MaterialTheme.typography.labelSmall)
-                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { if (vm.correcting) vm.cancelCorrection() else { selectedCorrection = null; confirm = "correct" } },
-                        modifier = Modifier.semantics { contentDescription = if (vm.correcting) "Отменить обработку" else "Обработать текст" }) {
-                        Text(if (vm.correcting) "×" else "🧠", fontSize = 21.sp)
-                    }
-                    IconButton(onClick = { vm.panel = "format" }, modifier = Modifier.semantics { contentDescription = "Форматирование" }) { Text("Aa") }
-                    IconButton(onClick = { vm.panel = "suggestions" }, modifier = Modifier.semantics { contentDescription = "Замечания" }) { Text("!${vm.current?.suggestions?.size?.takeIf { it > 0 } ?: ""}") }
-                    Spacer(Modifier.weight(1f))
-                    val breaksEnabled = !vm.reading && vm.capture != SpeechState.LOADING
-                    IconButton(onClick = { vm.insertLineBreak() }, enabled = breaksEnabled,
-                        modifier = Modifier.semantics { contentDescription = "Новая строка" }) { Text("↵", fontSize = 24.sp) }
-                    IconButton(onClick = { vm.insertLineBreak(paragraph = true) }, enabled = breaksEnabled,
-                        modifier = Modifier.semantics { contentDescription = "Новый абзац" }) { Text("¶", fontSize = 23.sp) }
-                    FilledIconButton(onClick = { if (vm.isRecording) vm.stopCapture() else requestMicrophone() }, modifier = Modifier.size(56.dp).testTag("record").semantics { contentDescription = if (vm.isRecording) "Пауза записи" else "Начать запись" }) {
-                        if (vm.capture == SpeechState.LOADING) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        else if (vm.isRecording) Text("Ⅱ", fontSize = 24.sp)
-                        else MicrophoneIcon()
-                    }
-                }
+                EditorToolbar(
+                    correcting = vm.correcting,
+                    suggestions = vm.current?.suggestions?.size ?: 0,
+                    breaksEnabled = !vm.reading && vm.capture != SpeechState.LOADING,
+                    isRecording = vm.isRecording,
+                    isLoading = vm.capture == SpeechState.LOADING,
+                    onProcess = { if (vm.correcting) vm.cancelCorrection() else { selectedCorrection = null; confirm = "correct" } },
+                    onFormat = { vm.panel = "format" },
+                    onSuggestions = { vm.panel = "suggestions" },
+                    onNewline = { vm.insertLineBreak() },
+                    onParagraph = { vm.insertLineBreak(paragraph = true) },
+                    onRecord = { if (vm.isRecording) vm.stopCapture() else requestMicrophone() },
+                )
             }
         }
     }
@@ -248,17 +239,6 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
     val ink = MaterialTheme.colorScheme.onBackground.toArgb()
     Box(modifier.testTag("reading").verticalScroll(rememberScrollState()).padding(24.dp)) {
         AndroidView(factory = { TextView(it).apply { setTextIsSelectable(true); setPadding(0, 0, 0, 0) } }, update = { view -> view.setTextColor(ink); view.textSize = vm.preferences.fontSize; view.setLineSpacing(0f, vm.preferences.lineHeight); view.typeface = android.graphics.Typeface.create(if (vm.preferences.font == "sans") "sans-serif" else if (vm.preferences.font == "mono") "monospace" else "serif", android.graphics.Typeface.NORMAL); markwon.setMarkdown(view, vm.text) })
-    }
-}
-
-@Composable private fun MicrophoneIcon() {
-    val color = MaterialTheme.colorScheme.onPrimary
-    Canvas(Modifier.size(25.dp)) {
-        val width = size.width; val height = size.height
-        drawRoundRect(color, Offset(width * .36f, height * .08f), Size(width * .28f, height * .49f), androidx.compose.ui.geometry.CornerRadius(width * .14f))
-        drawArc(color, 0f, 180f, false, Offset(width * .22f, height * .23f), Size(width * .56f, height * .48f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.7.dp.toPx()))
-        drawLine(color, Offset(width * .5f, height * .71f), Offset(width * .5f, height * .90f), 1.7.dp.toPx(), StrokeCap.Round)
-        drawLine(color, Offset(width * .33f, height * .91f), Offset(width * .67f, height * .91f), 1.7.dp.toPx(), StrokeCap.Round)
     }
 }
 

@@ -3,6 +3,7 @@ package io.github.ayuemin.voiceauthor
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,6 +15,12 @@ class EditorFlowTest {
         compose.waitUntil(10000) { !compose.activity.author.loading }
         compose.onNodeWithTag("new-document").performClick()
         compose.onNodeWithContentDescription("Открыть боковую панель").assertDoesNotExist()
+        val tools = listOf("Обработать текст", "Форматирование", "Замечания", "Новая строка", "Новый абзац")
+            .map { compose.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot }
+        val record = compose.onNodeWithTag("record").fetchSemanticsNode().boundsInRoot
+        assertTrue("Editing controls must stay together on the left", tools.zipWithNext().all { (left, right) -> left.right <= right.left })
+        val minGapPx = 15.5f * compose.activity.resources.displayMetrics.density
+        assertTrue("Recording needs a gap from the paragraph button", record.left - tools.last().right >= minGapPx || record.top - tools.last().bottom >= minGapPx)
         compose.onNodeWithTag("editor").performTextInput("## Ручной заголовок\nПрога оказалась толковой.")
         compose.waitUntil(10000) { compose.onAllNodesWithText("Сохранено").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Библиотека").performClick()
