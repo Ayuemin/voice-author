@@ -16,7 +16,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -26,13 +25,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -80,7 +77,6 @@ class MainActivity : ComponentActivity() {
 fun VoiceAuthorApp(vm: AuthorViewModel) {
     val context = LocalContext.current
     var overflow by remember { mutableStateOf(false) }
-    var edge by remember { mutableIntStateOf(0) }
     var confirm by remember { mutableStateOf("") }
     var rename by remember { mutableStateOf("") }
     var selectedCorrection by remember { mutableStateOf<TextRange?>(null) }
@@ -111,8 +107,8 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
             try { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(snapshot.toByteArray(Charsets.UTF_8)) } }; vm.error = "TXT экспортирован" } catch (_: Exception) { vm.error = "Не удалось записать файл; документ не изменён" }
         }
     }
-    BackHandler(enabled = edge > 0 || vm.panel.isNotEmpty() || vm.current != null) {
-        when { edge > 0 -> edge--; vm.panel.isNotEmpty() -> vm.panel = ""; vm.reading -> vm.reading = false; else -> vm.library() }
+    BackHandler(enabled = vm.panel.isNotEmpty() || vm.current != null) {
+        when { vm.panel.isNotEmpty() -> vm.panel = ""; vm.reading -> vm.reading = false; else -> vm.library() }
     }
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
@@ -134,7 +130,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                     Box {
                         IconButton(onClick = { overflow = true }, modifier = Modifier.semantics { contentDescription = "Меню" }) { Text("⋮", fontSize = 28.sp) }
                         DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
-                            listOf("История" to "history", "Экспорт" to "export", "Замечания" to "suggestions", "Исходное аудио" to "audio", "STT и модели" to "models", "Настройки" to "settings").forEach { (label, panel) -> DropdownMenuItem(text = { Text(label) }, onClick = { overflow = false; vm.panel = panel }) }
+                            listOf("Форматирование" to "format", "История" to "history", "Экспорт" to "export", "Замечания" to "suggestions", "Исходное аудио" to "audio", "STT и модели" to "models", "Настройки" to "settings").forEach { (label, panel) -> DropdownMenuItem(text = { Text(label) }, onClick = { overflow = false; vm.panel = panel }) }
                             DropdownMenuItem(text = { Text("Обработать выделение") }, onClick = { overflow = false; selectedCorrection = editor.selection; confirm = "correct-selection" }, enabled = !vm.reading && !editor.selection.collapsed)
                             DropdownMenuItem(text = { Text("Переименовать") }, onClick = { overflow = false; rename = vm.current?.title.orEmpty(); confirm = "rename" })
                             DropdownMenuItem(text = { Text("Завершить сеанс") }, onClick = { overflow = false; vm.stopCapture() }, enabled = vm.isRecording)
@@ -148,22 +144,11 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                     key(vm.current?.id) {
                         if (vm.reading) Reader(vm, Modifier.fillMaxSize()) else MechanismEditor(vm, editor, Modifier.fillMaxSize())
                     }
-                    Box(Modifier.align(Alignment.CenterStart).width(if (edge == 0) 12.dp else if (edge == 1) 56.dp else 220.dp)
-                        .clip(RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (edge == 0) .55f else .98f))
-                        .pointerInput(edge) { var drag = 0f; detectHorizontalDragGestures(onDragStart = { drag = 0f }, onDragEnd = { if (drag > 20) edge = (edge + 1).coerceAtMost(2); if (drag < -20) edge = (edge - 1).coerceAtLeast(0) }) { change, amount -> drag += amount; change.consume() } }) {
-                        if (edge == 0) Box(Modifier.height(72.dp).fillMaxWidth().clickable { edge = 1 }.semantics { contentDescription = "Открыть боковую панель" }) { Text("⋮", Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.outline) }
-                        else Column {
-                            TextButton(onClick = { edge = if (edge == 1) 2 else 0 }, modifier = Modifier.fillMaxWidth()) { Text(if (edge == 1) "›" else "‹ Свернуть") }
-                            listOf("Aa" to "format", "!" to "suggestions", "◷" to "history", "↓" to "export", "◉" to "models", "⚙" to "settings").forEach { (icon, target) ->
-                                TextButton(onClick = { vm.panel = target; edge = 0 }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(if (edge == 1) icon else "$icon   ${panelTitle(target)}") }
-                            }
-                        }
-                    }
                 }
                 var elapsed by remember { mutableLongStateOf(0) }
                 LaunchedEffect(vm.capture, vm.recordingStarted) { while (vm.capture == SpeechState.RECORDING) { elapsed = ((System.currentTimeMillis() - vm.recordingStarted) / 1000).coerceAtLeast(0); delay(1000) } }
                 val rawCount = vm.current?.document?.correctionSnapshot()?.size ?: 0
-                val status = when { vm.capture == SpeechState.LOADING -> "Подготовка распознавания…"; vm.capture == SpeechState.RECORDING -> "● ${elapsed / 60}:${(elapsed % 60).toString().padStart(2, '0')} · ${if (vm.preferences.profile.startsWith("vosk") || vm.preferences.profile == "android-device") "локально" else "системный сервис · возможна сеть"}"; else -> "${Regex("\\S+").findAll(vm.text).count()} слов · ${vm.text.length} знаков · черновых: $rawCount" }
+                val status = when { vm.capture == SpeechState.LOADING -> "Подготовка распознавания…"; vm.capture == SpeechState.RECORDING -> "● ${elapsed / 60}:${(elapsed % 60).toString().padStart(2, '0')} · ${if (vm.preferences.profile.startsWith("vosk") || vm.preferences.profile in setOf("android-device", "gigaam-v3")) "локально" else "системный сервис · возможна сеть"}"; else -> "${Regex("\\S+").findAll(vm.text).count()} слов · ${vm.text.length} знаков · черновых: $rawCount" }
                 Text(if (vm.partial.isNotBlank()) "Гипотеза: ${vm.partial.take(120)}" else status, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 3.dp), maxLines = 2, style = MaterialTheme.typography.labelSmall)
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, top = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { if (vm.correcting) vm.cancelCorrection() else { selectedCorrection = null; confirm = "correct" } }, modifier = Modifier.heightIn(min = 48.dp)) { Text(if (vm.correcting) "Отменить" else "Обработать") }

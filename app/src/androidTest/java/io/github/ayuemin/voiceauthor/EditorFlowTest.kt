@@ -13,6 +13,7 @@ class EditorFlowTest {
     @Test fun createEditSaveReadAndReturnToLibrary() {
         compose.waitUntil(10000) { !compose.activity.author.loading }
         compose.onNodeWithTag("new-document").performClick()
+        compose.onNodeWithContentDescription("Открыть боковую панель").assertDoesNotExist()
         compose.onNodeWithTag("editor").performTextInput("## Ручной заголовок\nПрога оказалась толковой.")
         compose.waitUntil(10000) { compose.onAllNodesWithText("Сохранено").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Библиотека").performClick()
@@ -21,5 +22,8 @@ class EditorFlowTest {
         compose.onNodeWithTag("editor").assertTextEquals("## Ручной заголовок\nПрога оказалась толковой.")
         compose.onNodeWithContentDescription("Чтение").performClick()
         compose.onNodeWithTag("reading").assertExists()
+        compose.onNodeWithContentDescription("Меню").performClick()
+        compose.onNodeWithText("Экспорт").assertExists()
+        compose.onNodeWithText("Форматирование").assertExists()
     }
 }

@@ -40,6 +40,10 @@ class MechanismFlowTest {
             val samples = MechanismAudit.snapshot()
             assertTrue("No actual rendered strikes were observed", samples.size >= 10)
             val density = compose.activity.resources.displayMetrics.density
+            assertTrue("Fixture must strike on multiple document lines", samples.maxOf { it.targetY } - samples.minOf { it.targetY } > 16f * density)
+            val railPositions = samples.map { checkNotNull(it.railInRoot) { "Missing rail position in viewport" } }
+            assertTrue("Carriage moved vertically across lines: ${railPositions.min()}..${railPositions.max()}",
+                railPositions.max() - railPositions.min() <= 2f * density)
             for (s in samples) {
                 assertTrue(kotlin.math.abs(s.targetX - s.headX) / density <= 2f)
                 assertTrue(kotlin.math.abs(s.targetY - s.headY) / density <= 2f)

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -13,7 +14,11 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import kotlin.math.ceil
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -31,7 +36,7 @@ class EditorActions {
     var prefix: (String) -> Unit = {}
 }
 
-data class StrikeSample(val offset: Int, val end: Int, val reveal: Int, val targetX: Float, val targetY: Float, val headX: Float, val headY: Float, val frame: Long, val visibleAtContact: Boolean)
+data class StrikeSample(val offset: Int, val end: Int, val reveal: Int, val targetX: Float, val targetY: Float, val headX: Float, val headY: Float, val frame: Long, val visibleAtContact: Boolean, val railInRoot: Float?)
 /** In-memory numeric debug evidence; no text, keys, disk or telemetry. */
 object MechanismAudit {
     private val samples = ArrayDeque<StrikeSample>()
@@ -47,7 +52,7 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
     val p = vm.preferences
     val animationEnabled = p.animation && android.animation.ValueAnimator.areAnimatorsEnabled()
     var field by remember(vm.current?.id) { mutableStateOf(TextFieldValue(canonical, TextRange(canonical.length))) }
-    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var revealed by remember { mutableIntStateOf(canonical.length) }
     var targetStart by remember { mutableIntStateOf(-1) }
     var targetEnd by remember { mutableIntStateOf(-1) }
@@ -56,9 +61,8 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
     var animating by remember { mutableStateOf(false) }
     var observed by remember { mutableStateOf(canonical) }
     var follow by remember { mutableStateOf(true) }
-    var automaticScroll by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
-    val density = LocalDensity.current
+    var editorCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val ink = MaterialTheme.colorScheme.onBackground
     val accent = MaterialTheme.colorScheme.primary
     val draft = MaterialTheme.colorScheme.onSurfaceVariant
@@ -130,15 +134,12 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
     LaunchedEffect(scroll) {
         var previous = scroll.value
         snapshotFlow { scroll.value }.collect { value ->
-            if (scroll.isScrollInProgress && !automaticScroll && value < previous) follow = false
+            if (scroll.isScrollInProgress && value > previous) follow = false
             previous = value
         }
     }
-    LaunchedEffect(canonical, revealed, follow) {
-        if (follow && field.selection.end == canonical.length) {
-            automaticScroll = true
-            try { scroll.scrollTo(scroll.maxValue) } finally { automaticScroll = false }
-        }
+    LaunchedEffect(follow) {
+        if (follow) scroll.scrollTo(0)
     }
     // Capture immutable presentation values: BasicTextField caches transformations by identity.
     // Reading state holders only inside filter() does not invalidate the cached layout.
@@ -159,15 +160,32 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
         }
     }
     Column(modifier) {
-        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 24.dp, vertical = 12.dp)) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
+            val viewport = maxHeight
+            val striking = animationEnabled && follow && targetStart in field.text.indices && (animating || vm.isRecording)
+            val anchor = if (striking) targetStart else field.text.length
+            Box(Modifier.fillMaxSize().verticalScroll(scroll, reverseScrolling = true).padding(horizontal = 24.dp)) {
             BasicTextField(
                 value = field, onValueChange = { update(it) }, textStyle = textStyle,
                 cursorBrush = SolidColor(if (animating) Color.Transparent else accent),
                 visualTransformation = transformation,
-                onTextLayout = { layout = it },
-                modifier = Modifier.fillMaxWidth().padding(bottom = 64.dp).testTag("editor").semantics { contentDescription = "Markdown-редактор" }.drawWithContent {
+                onTextLayout = { textLayout = it },
+                modifier = Modifier.fillMaxWidth().layout { measurable, constraints ->
+                    val reserve = 44.dp.roundToPx()
+                    val top = 12.dp.roundToPx()
+                    val child = measurable.measure(constraints.copy(minHeight = 0))
+                    val result = textLayout
+                    // Size the scroll content to the current print line, not to the hidden
+                    // suffix. Reverse scrolling keeps this edge pinned as a new line arrives.
+                    val lineBottom = if (follow && result != null && result.layoutInput.text.length == field.text.length) {
+                        ceil(result.getLineBottom(result.getLineForOffset(anchor))).toInt()
+                    } else child.height
+                    val height = maxOf(viewport.roundToPx(), top + lineBottom + reserve)
+                    layout(child.width, height) { child.placeRelative(0, height - reserve - lineBottom) }
+                }.testTag("editor").semantics { contentDescription = "Markdown-редактор" }
+                    .onGloballyPositioned { editorCoordinates = it }.drawWithContent {
                     drawContent()
-                    val result = layout
+                    val result = textLayout
                     if (animationEnabled && follow && targetStart >= 0 && result != null && targetStart < result.layoutInput.text.length && (animating || vm.isRecording)) {
                         val box = result.getBoundingBox(targetStart)
                         var left = box.left; var right = box.right
@@ -193,7 +211,8 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
                         if (contact) {
                             val covering = result.layoutInput.text.spanStyles.filter { it.start <= targetStart && it.end >= targetEnd }
                             val actualAlpha = covering.lastOrNull { it.item.color != Color.Unspecified }?.item?.color?.alpha ?: 1f
-                            MechanismAudit.record(StrikeSample(targetStart, targetEnd, revealed, x, y, x, headY, contactFrame, actualAlpha > 0f))
+                            val railInRoot = editorCoordinates?.takeIf { it.isAttached }?.localToRoot(Offset(0f, railY))?.y
+                            MechanismAudit.record(StrikeSample(targetStart, targetEnd, revealed, x, y, x, headY, contactFrame, actualAlpha > 0f, railInRoot))
                         }
                     }
                 },
@@ -202,8 +221,14 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
                     inner()
                 }
             )
+            }
+            // Status overlays the viewport so it cannot move the writing line.
+            if (animating && canonical.length - revealed > 60) {
+                Text("Очередь печати: ${canonical.length - revealed}. Текст уже сохранён.",
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.align(Alignment.TopCenter).background(MaterialTheme.colorScheme.background).padding(6.dp))
+            }
         }
         if (!follow) TextButton(onClick = { follow = true; field = field.copy(selection = TextRange(field.text.length)) }, modifier = Modifier.fillMaxWidth()) { Text("↓ К текущей строке") }
-        if (animating && canonical.length - revealed > 60) Text("Очередь печати: ${canonical.length - revealed}. Текст уже сохранён.", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 24.dp))
     }
 }
