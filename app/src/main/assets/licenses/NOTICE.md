@@ -6,6 +6,9 @@ This directory contains licence texts for bundled libraries, not a licence grant
 - Kotlin and kotlinx.coroutines (JetBrains): Apache-2.0.
 - OkHttp / Okio (Square): Apache-2.0.
 - Vosk Android 0.3.75 (Alpha Cephei; includes Kaldi/OpenFST code): Apache-2.0. Kaldi and OpenFST retain their respective upstream copyrights.
+- sherpa-onnx 2.0.3 (k2-fsa): Apache-2.0; statically linked ONNX Runtime (Microsoft): MIT, see ONNX-Runtime.txt.
+- Apache Commons Compress 1.28.0 (Apache Software Foundation): Apache-2.0.
+- GigaAM v3 model (GigaChat Team): MIT, see GigaAM.txt. Model weights are downloaded separately.
 - JNA 5.18.1 (JNA contributors): dual Apache-2.0 or LGPL-2.1-or-later; this distribution uses the Apache-2.0 option. The dual-licensing notice is retained.
 - Markwon 4.6.2 (Dimitry Ivanov): Apache-2.0.
 - commonmark-java 0.15.2 (Atlassian and contributors): BSD-2-Clause.

@@ -313,10 +313,26 @@ private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Lo
     var sha by remember { mutableStateOf("") }
     var confirmDownload by remember { mutableStateOf(false) }
     var delete by remember { mutableStateOf<InstalledModel?>(null) }
-    val enabled = !vm.isRecording && !vm.modelBusy
+    var confirmGigaAm by remember { mutableStateOf(false) }
+    val enabled = !vm.isRecording && !vm.modelBusy && !vm.gigaAmDownloading
     Text("Движок, модель и профиль — разные сущности. Ни один профиль не выбран автоматически. Качество, RAM и нагрев на твоём телефоне ещё не измерены.")
     Text("Профиль", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
     fun selectProfile(id: String) { vm.savePreferences(vm.preferences.copy(profile = id)) }
+    Choice("GigaAM v3 · русский с пунктуацией", "gigaam-v3", vm.preferences.profile, enabled && vm.gigaAmReady, ::selectProfile)
+    if (!vm.gigaAmReady) {
+        OutlinedButton(onClick = { confirmGigaAm = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) { Text("Скачать GigaAM v3 · 170 МБ") }
+    }
+    if (vm.gigaAmDownloading) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text("Загрузка и проверка GigaAM v3…")
+    }
+    if (confirmGigaAm) AlertDialog(
+        onDismissRequest = { confirmGigaAm = false },
+        title = { Text("Скачать GigaAM v3?") },
+        text = { Text("Нужно около 500 МБ свободного места. Приложение скачает модель с GitHub и выберет её для диктовки. После этого распознавание работает без интернета; звук и текст не отправляются.") },
+        confirmButton = { TextButton(onClick = { confirmGigaAm = false; vm.installGigaAm() }) { Text("Скачать") } },
+        dismissButton = { TextButton(onClick = { confirmGigaAm = false }) { Text("Отмена") } },
+    )
     Choice("Vosk · частичные 250 мс", "vosk-fast", vm.preferences.profile, enabled, ::selectProfile)
     Choice("Vosk · спокойное обновление 750 мс", "vosk-words", vm.preferences.profile, enabled, ::selectProfile)
     Text("Два локальных профиля используют выбранную ниже совместимую акустическую модель. Это не две разные модели и не рейтинг качества.", style = MaterialTheme.typography.bodySmall)

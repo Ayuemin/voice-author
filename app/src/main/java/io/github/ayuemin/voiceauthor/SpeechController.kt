@@ -51,8 +51,20 @@ class SpeechController(
     private fun state(value: SpeechState) { main.post { onState(value) } }
     private fun error(message: String) { main.post { onError(message) } }
 
+    fun startLocal(modelDirectory: File, detailed: Boolean, keepAudio: Boolean) =
+        startLocalDecoder(detailed, keepAudio) { NativeDecoder(modelDirectory, detailed) }
+
+    fun startGigaAm(modelDirectory: File, keepAudio: Boolean) = startLocalDecoder(false, keepAudio) {
+        val giga = GigaAmDecoder(modelDirectory)
+        object : PcmDecoder {
+            override fun accept(bytes: ByteArray, count: Int) = giga.accept(bytes, count)
+            override fun finish() = giga.finish()
+            override fun close() = giga.close()
+        }
+    }
+
     @android.annotation.SuppressLint("MissingPermission")
-    fun startLocal(modelDirectory: File, detailed: Boolean, keepAudio: Boolean) {
+    private fun startLocalDecoder(detailed: Boolean, keepAudio: Boolean, createDecoder: () -> PcmDecoder) {
         check(Looper.myLooper() == Looper.getMainLooper())
         if (busy) return
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) { error("Нет разрешения микрофона"); return }
@@ -68,7 +80,9 @@ class SpeechController(
         onState(SpeechState.LOADING)
         worker.execute {
             var producer: Thread? = null
-            val queue = ArrayBlockingQueue<Chunk>(32)
+            // Offline segment inference can take several seconds on slower phones.
+            // Bound the backlog to roughly 16 s (~512 KiB) without dropping audio.
+            val queue = ArrayBlockingQueue<Chunk>(128)
             val captureEnded = AtomicBoolean(false)
             val failed = AtomicBoolean(false)
             var sequence = 0
@@ -83,7 +97,7 @@ class SpeechController(
                 main.post { onFinal(id, value, audio) }
             }
             try {
-                NativeDecoder(modelDirectory, detailed).use { decoder ->
+                createDecoder().use { decoder ->
                     if (running) {
                         val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                         check(minimum > 0) { "Формат микрофона 16 kHz недоступен" }

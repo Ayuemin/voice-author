@@ -21,6 +21,28 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application
     private val store = NotebookStore(File(app.filesDir, "documents"))
     val modelManager = ModelManager(File(app.filesDir, "models"))
+    private val gigaAm = GigaAmModels(app)
+    var gigaAmReady by mutableStateOf(gigaAm.installed()); private set
+    var gigaAmDownloading by mutableStateOf(false); private set
+
+    fun installGigaAm() {
+        if (isRecording || modelBusy || gigaAmDownloading || gigaAmReady) return
+        gigaAmDownloading = true
+        error = ""
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { gigaAm.install() }
+                gigaAmReady = true
+                savePreferences(preferences.copy(profile = "gigaam-v3"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = "Не удалось установить GigaAM v3. Проверь интернет и свободное место (нужно около 500 МБ), затем повтори."
+            } finally {
+                gigaAmDownloading = false
+            }
+        }
+    }
     private val secretStore = SecretStore(app)
     private val correction = CorrectionClient()
     var preferences by mutableStateOf(AppPreferences.read(app)); private set
@@ -169,6 +191,10 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         val p = preferences
         captureBook = book
         when {
+            p.profile == "gigaam-v3" -> {
+                if (!gigaAmReady) { captureBook = null; error = "Сначала загрузи GigaAM v3"; panel = "models"; return }
+                speech.startGigaAm(gigaAm.directory, p.saveAudio)
+            }
             p.profile.startsWith("vosk-") -> {
                 val model = installed.find { it.id == p.modelId }
                 if (model == null) { captureBook = null; error = "Выбери и установи локальную модель"; panel = "models"; return }

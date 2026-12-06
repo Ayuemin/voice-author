@@ -7,8 +7,13 @@ import java.io.File
 
 data class DecodeEvent(val partial: String? = null, val finalText: String? = null)
 
+interface PcmDecoder : AutoCloseable {
+    fun accept(bytes: ByteArray, count: Int): DecodeEvent
+    fun finish(): String
+}
+
 /** Stateful PCM decoder; no network path and no fabricated transcript. */
-class NativeDecoder(modelDirectory: File, words: Boolean = false) : AutoCloseable {
+class NativeDecoder(modelDirectory: File, words: Boolean = false) : PcmDecoder {
     private val model: Model
     private val recognizer: Recognizer
     private var finished = false
@@ -18,13 +23,13 @@ class NativeDecoder(modelDirectory: File, words: Boolean = false) : AutoCloseabl
         recognizer = try { Recognizer(model, 16000f).also { it.setWords(words); it.setPartialWords(words) } }
         catch (error: Throwable) { model.close(); throw error }
     }
-    fun accept(bytes: ByteArray, count: Int): DecodeEvent {
+    override fun accept(bytes: ByteArray, count: Int): DecodeEvent {
         check(!finished)
         require(count in 0..bytes.size && count % 2 == 0)
         return if (recognizer.acceptWaveForm(bytes, count)) DecodeEvent(finalText = JSONObject(recognizer.result).optString("text"))
         else DecodeEvent(partial = JSONObject(recognizer.partialResult).optString("partial"))
     }
-    fun finish(): String {
+    override fun finish(): String {
         if (finished) return ""
         finished = true
         return JSONObject(recognizer.finalResult).optString("text")
