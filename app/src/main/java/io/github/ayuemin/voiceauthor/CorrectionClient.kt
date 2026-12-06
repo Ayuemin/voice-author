@@ -63,8 +63,12 @@ class CorrectionClient(
             .put(JSONObject().put("role", "user").put("content", data.toString())))
         val bytes = body.toString().toByteArray()
         require(bytes.size <= 256 * 1024) { "Слишком большой запрос; обработай текст частями" }
+        val timeout = settings.timeoutSeconds.coerceIn(1, 120).toLong()
+        // Waiting for completion headers is a read. OkHttp's default read limit (10 s)
+        // would otherwise cut off a slow model before the configured overall deadline.
         val http = client.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-            .callTimeout(settings.timeoutSeconds.coerceIn(1, 120).toLong(), TimeUnit.SECONDS).build()
+            .readTimeout(timeout, TimeUnit.SECONDS)
+            .callTimeout(timeout, TimeUnit.SECONDS).build()
         val builder = Request.Builder().url(url).post(bytes.toRequestBody("application/json; charset=utf-8".toMediaType()))
         if (settings.key.isNotBlank()) builder.header("Authorization", "Bearer ${settings.key}")
         val call = http.newCall(builder.build())
