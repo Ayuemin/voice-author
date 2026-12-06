@@ -17,15 +17,44 @@ data class CorrectionRequest(val targets: List<Segment>, val requestId: String =
 data class TextSuggestion(val segmentId: String, val start: Int, val end: Int, val original: String, val replacement: String, val reason: String, val category: String, val revision: Long)
 data class CorrectionResult(val edits: Map<String, String>, val suggestions: List<TextSuggestion>)
 
-class CorrectionClient(private val client: OkHttpClient = OkHttpClient(), private val allowLoopbackHttpForTests: Boolean = false) {
+/** Non-2xx answer; carries only the status code so failures stay diagnosable without a body. */
+class CorrectionHttpException(val status: Int) : Exception("Корректор: HTTP $status")
+
+class CorrectionClient(
+    private val client: OkHttpClient = OkHttpClient(),
+    private val allowLoopbackHttpForTests: Boolean = false,
+    private val trace: CorrectionTrace = CorrectionTrace.NONE,
+) {
     @Volatile private var active: Call? = null
+    @Volatile private var userCancelled: Call? = null
     fun correct(settings: CorrectionSettings, request: CorrectionRequest): CorrectionResult {
+        val started = System.nanoTime()
+        var phase = DiagnosticStage.ENDPOINT_CHECK
+        var status: Int? = null
+        fun emit(stage: DiagnosticStage, httpStatus: Int?, code: DiagnosticCode) {
+            phase = stage
+            if (httpStatus != null) status = httpStatus
+            runCatching { trace.onEvent(stage, code, httpStatus, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)) }
+        }
+        emit(phase, null, DiagnosticCode.STARTED)
+        try {
+            return execute(settings, request, ::emit)
+        } catch (error: Exception) {
+            val code = if (phase in setOf(DiagnosticStage.RESPONSE_PARSE, DiagnosticStage.SCHEMA_CHECK) &&
+                (error is IllegalArgumentException || error is IllegalStateException)) DiagnosticCode.INVALID_RESPONSE
+                else DiagnosticsClassifier.classify(error)
+            if (code != DiagnosticCode.HTTP_STATUS && code != DiagnosticCode.CANCELLED) emit(phase, status, code)
+            throw error
+        }
+    }
+    private fun execute(settings: CorrectionSettings, request: CorrectionRequest, stage: (DiagnosticStage, Int?, DiagnosticCode) -> Unit): CorrectionResult {
         require(request.targets.isNotEmpty()) { "Нет необработанных фрагментов" }
         require(settings.model.isNotBlank()) { "Укажи модель корректора" }
         val base = settings.baseUrl.trimEnd('/').toHttpUrl()
         require(base.isHttps || (allowLoopbackHttpForTests && base.host in setOf("localhost", "127.0.0.1", "::1"))) { "Нужен HTTPS endpoint" }
         require(base.username.isEmpty() && base.password.isEmpty() && base.query == null && base.fragment == null) { "Endpoint не должен содержать credentials, query или fragment" }
         val url = if (base.encodedPath.endsWith("/chat/completions")) base else base.newBuilder().addPathSegments("chat/completions").build()
+        stage(DiagnosticStage.REQUEST_BUILD, null, DiagnosticCode.STARTED)
         val data = JSONObject().put("schemaVersion", 1).put("requestId", request.requestId).put("baseRevision", request.baseRevision)
             .put("readOnlyContext", request.context.takeLast(1024)).put("userInstruction", settings.userPrompt.take(2000))
             .put("targets", JSONArray().apply { request.targets.forEach { put(JSONObject().put("segmentId", it.id).put("revision", it.revision).put("text", it.text)) } })
@@ -40,9 +69,16 @@ class CorrectionClient(private val client: OkHttpClient = OkHttpClient(), privat
         if (settings.key.isNotBlank()) builder.header("Authorization", "Bearer ${settings.key}")
         val call = http.newCall(builder.build())
         active = call
+        stage(DiagnosticStage.TRANSPORT_START, null, DiagnosticCode.STARTED)
         try {
             return call.execute().use { response ->
-                check(response.isSuccessful) { "Корректор: HTTP ${response.code}; текст не изменён" }
+                val status = response.code
+                if (status !in 200..299) {
+                    stage(DiagnosticStage.HTTP_RESPONSE, status, DiagnosticCode.HTTP_STATUS)
+                    throw CorrectionHttpException(status)
+                }
+                stage(DiagnosticStage.HTTP_RESPONSE, status, DiagnosticCode.OK)
+                stage(DiagnosticStage.RESPONSE_PARSE, status, DiagnosticCode.STARTED)
                 val responseBody = response.body ?: error("Пустой ответ корректора")
                 val source = responseBody.source()
                 source.request(2L * 1024 * 1024 + 1)
@@ -56,6 +92,7 @@ class CorrectionClient(private val client: OkHttpClient = OkHttpClient(), privat
                 val tokener = JSONTokener(content)
                 val json = tokener.nextValue() as? JSONObject ?: error("Нужен JSON-объект без Markdown")
                 require(tokener.nextClean() == 0.toChar()) { "Лишний текст после JSON" }
+                stage(DiagnosticStage.SCHEMA_CHECK, status, DiagnosticCode.STARTED)
                 fields(json, setOf("schemaVersion", "requestId", "baseRevision", "edits", "suggestions"))
                 require(json.getInt("schemaVersion") == 1 && json.getString("requestId") == request.requestId && json.getLong("baseRevision") == request.baseRevision) { "Ответ от другого снимка" }
                 val edits = linkedMapOf<String, String>()
@@ -87,11 +124,18 @@ class CorrectionClient(private val client: OkHttpClient = OkHttpClient(), privat
                     require(category in setOf("spelling", "stt", "offensive", "other"))
                     suggestions += TextSuggestion(target.id, start, end, original, note.getString("replacement"), reason, category, target.revision)
                 }
+                stage(DiagnosticStage.SCHEMA_CHECK, status, DiagnosticCode.OK)
                 CorrectionResult(edits, suggestions)
             }
-        } finally { if (active === call) active = null }
+        } catch (e: java.io.IOException) {
+            if (userCancelled === call) throw kotlinx.coroutines.CancellationException("Запрос отменён").also { it.initCause(e) }
+            throw e
+        } finally {
+            if (active === call) active = null
+            if (userCancelled === call) userCancelled = null
+        }
     }
-    fun cancel() { active?.cancel() }
+    fun cancel() { active?.let { userCancelled = it; it.cancel() } }
     private fun fields(json: JSONObject, expected: Set<String>) { require(json.keys().asSequence().toSet() == expected) { "Неверная JSON-схема" } }
     companion object {
         private val SYSTEM_PROMPT = """

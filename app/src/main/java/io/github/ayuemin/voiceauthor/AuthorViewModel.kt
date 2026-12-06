@@ -15,7 +15,12 @@ import okhttp3.Request
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import java.io.InputStream
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+
+private val diagnosticsWriter = Executors.newSingleThreadExecutor { task ->
+    Thread(task, "voice-author-diagnostics").apply { isDaemon = true }
+}
 
 class AuthorViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application
@@ -29,14 +34,21 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         if (isRecording || modelBusy || gigaAmDownloading || gigaAmReady) return
         gigaAmDownloading = true
         error = ""
+        val started = beginDiagnostic(DiagnosticStage.GIGAAM_INSTALL)
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { gigaAm.install() }
                 gigaAmReady = true
                 savePreferences(preferences.copy(profile = "gigaam-v3"))
+                finishDiagnostic(DiagnosticStage.GIGAAM_INSTALL, started)
             } catch (e: CancellationException) {
+                finishDiagnostic(DiagnosticStage.GIGAAM_INSTALL, started, DiagnosticCode.CANCELLED)
                 throw e
-            } catch (_: Exception) {
+            } catch (e: OutOfMemoryError) {
+                finishDiagnostic(DiagnosticStage.GIGAAM_INSTALL, started, DiagnosticCode.OUT_OF_MEMORY)
+                error = "Недостаточно памяти для установки GigaAM v3."
+            } catch (e: Exception) {
+                finishDiagnostic(DiagnosticStage.GIGAAM_INSTALL, started, DiagnosticsClassifier.classify(e))
                 error = "Не удалось установить GigaAM v3. Проверь интернет и свободное место (нужно около 500 МБ), затем повтори."
             } finally {
                 gigaAmDownloading = false
@@ -44,7 +56,25 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     private val secretStore = SecretStore(app)
-    private val correction = CorrectionClient()
+    private val correction = CorrectionClient(trace = CorrectionTrace { stage, code, status, elapsed ->
+        diagnostics.record(stage, code, status, elapsed)
+    })
+    /** Local, bounded diagnostics journal. Never transmitted automatically. */
+    val diagnostics = DiagnosticsStore(File(app.filesDir, "diagnostics.log"), executor = diagnosticsWriter)
+    private fun beginDiagnostic(stage: DiagnosticStage): Long {
+        diagnostics.record(stage, DiagnosticCode.STARTED)
+        return System.nanoTime()
+    }
+    private fun finishDiagnostic(stage: DiagnosticStage, started: Long, code: DiagnosticCode = DiagnosticCode.OK, status: Int? = null) {
+        diagnostics.record(stage, code, status, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started))
+    }
+    var diagnosticsText by mutableStateOf(""); private set
+    private var diagnosticsExportPending: String? = null
+    fun refreshDiagnostics() { diagnosticsText = diagnostics.render() }
+    fun diagnosticsExportText(): String = diagnostics.render()
+    fun prepareDiagnosticsExport() { diagnosticsExportPending = diagnostics.render() }
+    fun consumeDiagnosticsExport(): String? = diagnosticsExportPending.also { diagnosticsExportPending = null }
+    fun clearDiagnostics() { diagnostics.clear(); diagnosticsText = "" }
     var preferences by mutableStateOf(AppPreferences.read(app)); private set
     var books by mutableStateOf<List<Notebook>>(emptyList()); private set
     var current by mutableStateOf<Notebook?>(null); private set
@@ -88,6 +118,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
                 store.saveSerialized(save.id, save.body)
                 withContext(Dispatchers.Main) { if (save.generation == generation) saveStatus = "Сохранено" }
             } catch (_: Exception) {
+                diagnostics.record(DiagnosticStage.DOCUMENT_WRITE, DiagnosticCode.STORAGE)
                 withContext(Dispatchers.Main) { saveStatus = "Не сохранено"; error = "Не удалось сохранить документ. Не закрывай приложение; экспортируй текст." }
             }
         }
@@ -104,7 +135,8 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
             captureBook = null
             if (closing) writes.close()
         }
-    }, { error = it }, onLineBreak = { count -> captureBook?.let { appendLineBreaks(it, count) } })
+    }, { error = it }, onLineBreak = { count -> captureBook?.let { appendLineBreaks(it, count) } },
+        onDiagnostic = { diagnostics.record(it) })
 
     init {
         viewModelScope.launch {
@@ -115,7 +147,11 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
                     book.requestState = "interrupted"; saveNow(book)
                     error = "Предыдущая обработка прервана. Оригинал сохранён; сетевого повтора не будет."
                 }
-            } catch (_: Exception) { error = "Не удалось прочитать хранилище. Данные не удалены; проверь свободное место." }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                diagnostics.record(DiagnosticStage.DOCUMENT_READ, DiagnosticCode.STORAGE)
+                error = "Не удалось прочитать хранилище. Данные не удалены; проверь свободное место."
+            }
             loading = false
         }
     }
@@ -237,18 +273,31 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         val book = current ?: return
         if (correcting) return
         val targets = if (start != null && end != null && end > start) book.document.isolateSelection(start, end) else book.document.correctionSnapshot()
-        if (targets.isEmpty()) { error = "Нет необработанной диктовки. Ручной текст — только через явное выделение."; return }
+        if (targets.isEmpty()) {
+            diagnostics.record(DiagnosticStage.REQUEST_BUILD, DiagnosticCode.REJECTED)
+            error = "Нет необработанной диктовки. Ручной текст — только через явное выделение."; return
+        }
+        val key = try { secretStore.get() } catch (_: Exception) {
+            diagnostics.record(DiagnosticStage.KEY_ACCESS, DiagnosticCode.STORAGE)
+            error = "Ключ недоступен. Введи его заново."
+            return
+        }
         book.checkpoint("Перед коррекцией")
         book.requestState = "processing"
         changed(book, immediate = true)
         val request = CorrectionRequest(targets, baseRevision = book.revision, context = book.document.segments.lastOrNull { it.processed }?.text.orEmpty())
-        val settings = CorrectionSettings(preferences.endpoint, preferences.correctionModel, apiKey(), preferences.timeout, preferences.userPrompt)
+        val settings = CorrectionSettings(preferences.endpoint, preferences.correctionModel, key, preferences.timeout, preferences.userPrompt)
         val dictionary = preferences.protectedWords()
         correcting = true
         viewModelScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { correction.correct(settings, request) }
-                require(request.targets.all { target -> book.document.segments.find { it.id == target.id } == target }) { "Конфликт: фрагмент изменён; ответ не применён" }
+                if (!request.targets.all { target -> book.document.segments.find { it.id == target.id } == target }) {
+                    diagnostics.record(DiagnosticStage.APPLY, DiagnosticCode.CONFLICT)
+                    book.requestState = "error"
+                    error = "Конфликт: фрагмент изменён; ответ не применён"
+                    return@launch
+                }
                 val safe = request.targets.all { target -> CorrectionPolicy.safe(target.text, result.edits.getValue(target.id), dictionary) }
                 if (safe) {
                     book.document.applyCorrections(targets, result.edits)
@@ -267,14 +316,28 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
                     error = "Ответ требует проверки. Текст оставлен исходным; открой замечания."
                     if (current?.id == book.id) panel = "suggestions"
                 }
+                diagnostics.record(DiagnosticStage.APPLY, if (safe) DiagnosticCode.OK else DiagnosticCode.REJECTED)
                 book.requestState = "done"; undo.clear(); redo.clear()
+            } catch (e: CancellationException) {
+                book.requestState = "interrupted"
+                diagnostics.record(DiagnosticStage.CANCEL, DiagnosticCode.CANCELLED)
+                throw e
             } catch (e: Exception) {
                 book.requestState = "error"
-                error = if (e is IllegalArgumentException || e is IllegalStateException) e.message?.take(240) ?: "Ответ не прошёл проверку; оригинал сохранён" else "Сеть, отмена или неверный ответ. Текст не изменён; повтори вручную."
+                val detail = when (DiagnosticsClassifier.classify(e)) {
+                    DiagnosticCode.HTTP_STATUS -> "Сервер корректора вернул HTTP ${(e as CorrectionHttpException).status}."
+                    DiagnosticCode.TIMEOUT -> "Истекло время ожидания корректора."
+                    DiagnosticCode.DNS -> "Не удалось найти сервер корректора (DNS)."
+                    DiagnosticCode.CONNECT, DiagnosticCode.NETWORK -> "Не удалось связаться с сервером корректора."
+                    DiagnosticCode.TLS -> "Не удалось установить защищённое соединение с корректором."
+                    DiagnosticCode.INVALID_RESPONSE -> "Ответ корректора не удалось прочитать."
+                    else -> "Проверь настройки или формат ответа корректора."
+                }
+                error = "$detail Текст не изменён. Подробности — в «Диагностике»."
             } finally { correcting = false; changed(book, immediate = true) }
         }
     }
-    fun cancelCorrection() { correction.cancel() }
+    fun cancelCorrection() { diagnostics.record(DiagnosticStage.CANCEL, DiagnosticCode.STARTED); correction.cancel() }
     fun noteCurrent(note: TextSuggestion): Boolean {
         val s = current?.document?.segments?.find { it.id == note.segmentId } ?: return false
         return s.revision == note.revision && note.start >= 0 && note.end <= s.text.length && s.text.substring(note.start, note.end) == note.original
@@ -304,6 +367,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
     fun installModel(input: InputStream? = null, url: String? = null, sha: String = "") {
         if (modelBusy || isRecording) { input?.close(); return }
         modelBusy = true; modelProgress = 0
+        val started = beginDiagnostic(DiagnosticStage.VOSK_INSTALL)
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
@@ -311,9 +375,17 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
                     when { input != null -> modelManager.importPackage(input, progress); url != null -> modelManager.installUrl(url, sha, progress); else -> modelManager.installCatalogue(progress) }
                 }
                 installed = withContext(Dispatchers.IO) { modelManager.installed() }
+                finishDiagnostic(DiagnosticStage.VOSK_INSTALL, started)
                 error = "Модель установлена. Выбери её и профиль явно; автоматического переключения нет."
-            } catch (_: OutOfMemoryError) { error = "Недостаточно памяти для модели; документ сохранён" }
-            catch (e: Exception) { error = e.message?.take(220) ?: "Модель не установлена" }
+            } catch (e: CancellationException) {
+                finishDiagnostic(DiagnosticStage.VOSK_INSTALL, started, DiagnosticCode.CANCELLED); throw e
+            } catch (_: OutOfMemoryError) {
+                finishDiagnostic(DiagnosticStage.VOSK_INSTALL, started, DiagnosticCode.OUT_OF_MEMORY)
+                error = "Недостаточно памяти для модели; документ сохранён"
+            } catch (e: Exception) {
+                finishDiagnostic(DiagnosticStage.VOSK_INSTALL, started, DiagnosticsClassifier.classify(e))
+                error = e.message?.take(220) ?: "Модель не установлена"
+            }
             finally { modelBusy = false }
         }
     }
@@ -321,17 +393,25 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         if (isRecording || modelBusy) return
         if (preferences.modelId == id) { error = "Сначала выбери другую модель или явно очисти активный выбор"; return }
         modelBusy = true
+        val started = beginDiagnostic(DiagnosticStage.MODEL_DELETE)
         viewModelScope.launch {
-            try { withContext(Dispatchers.IO) { modelManager.delete(id) }; installed = withContext(Dispatchers.IO) { modelManager.installed() } }
-            catch (_: Exception) { error = "Не удалось удалить модель; документы не затронуты" }
+            try {
+                withContext(Dispatchers.IO) { modelManager.delete(id) }; installed = withContext(Dispatchers.IO) { modelManager.installed() }
+                finishDiagnostic(DiagnosticStage.MODEL_DELETE, started)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                finishDiagnostic(DiagnosticStage.MODEL_DELETE, started, DiagnosticCode.STORAGE)
+                error = "Не удалось удалить модель; документы не затронуты"
+            }
             finally { modelBusy = false }
         }
     }
     fun testConnection() {
         connectionStatus = "Проверяю /models…"
+        val started = beginDiagnostic(DiagnosticStage.CONNECTION_TEST)
         viewModelScope.launch {
             try {
-                val key = apiKey()
+                val key = secretStore.get()
                 val p = preferences
                 val code = withContext(Dispatchers.IO) {
                     val base = p.endpoint.trimEnd('/').removeSuffix("/chat/completions").toHttpUrl()
@@ -341,7 +421,12 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
                     OkHttpClient.Builder().retryOnConnectionFailure(false).followRedirects(false).callTimeout(15, TimeUnit.SECONDS).build().newCall(builder.build()).execute().use { it.code }
                 }
                 connectionStatus = "GET /models: HTTP $code. Это не проверка качества корректора."
-            } catch (_: Exception) { connectionStatus = "Проверка не удалась. Нужны HTTPS и рабочий endpoint." }
+                finishDiagnostic(DiagnosticStage.CONNECTION_TEST, started, if (code in 200..299) DiagnosticCode.OK else DiagnosticCode.HTTP_STATUS, code)
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                connectionStatus = "Проверка не удалась. Нужны HTTPS и рабочий endpoint."
+                finishDiagnostic(DiagnosticStage.CONNECTION_TEST, started, DiagnosticsClassifier.classify(e))
+            }
         }
     }
     fun play(audio: String) {

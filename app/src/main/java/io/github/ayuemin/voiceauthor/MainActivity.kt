@@ -104,6 +104,13 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
             try { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(snapshot.toByteArray(Charsets.UTF_8)) } }; vm.error = "TXT экспортирован" } catch (_: Exception) { vm.error = "Не удалось записать файл; документ не изменён" }
         }
     }
+    val diagnosticsFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val snapshot = vm.consumeDiagnosticsExport()
+        if (uri != null) scope.launch {
+            if (snapshot == null) { vm.error = "Экспорт журнала отменён: снимок потерян. Повтори."; return@launch }
+            try { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(snapshot.toByteArray(Charsets.UTF_8)) } }; vm.error = "Журнал диагностики экспортирован" } catch (_: Exception) { vm.error = "Не удалось записать файл журнала" }
+        }
+    }
     BackHandler(enabled = vm.panel.isNotEmpty() || vm.current != null) {
         when { vm.panel.isNotEmpty() -> vm.panel = ""; vm.reading -> vm.reading = false; else -> vm.library() }
     }
@@ -127,7 +134,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                     Box {
                         IconButton(onClick = { overflow = true }, modifier = Modifier.semantics { contentDescription = "Меню" }) { Text("⋮", fontSize = 28.sp) }
                         DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
-                            listOf("Форматирование" to "format", "История" to "history", "Экспорт" to "export", "Замечания" to "suggestions", "Исходное аудио" to "audio", "STT и модели" to "models", "Настройки" to "settings").forEach { (label, panel) -> DropdownMenuItem(text = { Text(label) }, onClick = { overflow = false; vm.panel = panel }) }
+                            listOf("Форматирование" to "format", "История" to "history", "Экспорт" to "export", "Замечания" to "suggestions", "Исходное аудио" to "audio", "STT и модели" to "models", "Настройки" to "settings", "Диагностика" to "diagnostics").forEach { (label, panel) -> DropdownMenuItem(text = { Text(label) }, onClick = { overflow = false; if (panel == "diagnostics") vm.refreshDiagnostics(); vm.panel = panel }) }
                             DropdownMenuItem(text = { Text("Обработать выделение") }, onClick = { overflow = false; selectedCorrection = editor.selection; confirm = "correct-selection" }, enabled = !vm.reading && !editor.selection.collapsed)
                             DropdownMenuItem(text = { Text("Переименовать") }, onClick = { overflow = false; rename = vm.current?.title.orEmpty(); confirm = "rename" })
                             DropdownMenuItem(text = { Text("Завершить сеанс") }, onClick = { overflow = false; vm.stopCapture() }, enabled = vm.isRecording)
@@ -168,6 +175,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) { Text(panelTitle(vm.panel), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f)); TextButton(onClick = { vm.panel = "" }) { Text("Закрыть") } }
             when (vm.panel) {
                 "settings" -> SettingsPanel(vm)
+                "diagnostics" -> DiagnosticsPanel(vm, onExport = { vm.prepareDiagnosticsExport(); diagnosticsFile.launch("voice-author-diagnostics.txt") }, onCopy = { clipboard.setText(AnnotatedString(vm.diagnosticsExportText())); vm.error = "Журнал диагностики скопирован" })
                 "licenses" -> {
                     Text("Лицензии компонентов не назначают лицензию исходникам самого приложения.")
                     val names = remember { context.assets.list("licenses").orEmpty().sorted() }
@@ -244,7 +252,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
 
 @Composable private fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) { Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) { Text(label, Modifier.weight(1f)); Switch(checked, change) } }
 @OptIn(ExperimentalLayoutApi::class) @Composable private fun FlowButtons(labels: List<String>, action: (String) -> Unit) { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { labels.forEach { label -> OutlinedButton(onClick = { action(label) }) { Text(label) } } } }
-private fun panelTitle(value: String) = when (value) { "settings" -> "Настройки"; "models" -> "STT и модели"; "format" -> "Форматирование"; "history" -> "История версий"; "suggestions" -> "Замечания"; "export" -> "Экспорт"; "audio" -> "Исходное аудио"; "licenses" -> "Компоненты и лицензии"; else -> "" }
+private fun panelTitle(value: String) = when (value) { "settings" -> "Настройки"; "models" -> "STT и модели"; "format" -> "Форматирование"; "history" -> "История версий"; "suggestions" -> "Замечания"; "export" -> "Экспорт"; "audio" -> "Исходное аудио"; "licenses" -> "Компоненты и лицензии"; "diagnostics" -> "Диагностика"; else -> "" }
 private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(value))
 
 @Composable private fun SettingsPanel(vm: AuthorViewModel) {
@@ -278,6 +286,32 @@ private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Lo
     TextButton(onClick = { vm.savePreferences(p, key); vm.testConnection() }) { Text("Проверить GET /models (без текста)") }
     if (vm.connectionStatus.isNotBlank()) Text(vm.connectionStatus)
     TextButton(onClick = { vm.panel = "licenses" }) { Text("Компоненты и лицензии") }
+    TextButton(onClick = { vm.refreshDiagnostics(); vm.panel = "diagnostics" }) { Text("Диагностика") }
+}
+
+@Composable private fun DiagnosticsPanel(vm: AuthorViewModel, onExport: () -> Unit, onCopy: () -> Unit) {
+    LaunchedEffect(Unit) { vm.refreshDiagnostics() }
+    var confirmClear by remember { mutableStateOf(false) }
+    Text("Журнал корректора, диктовки и моделей. Автоматически никуда не отправляется.")
+    Text("Ключи, адреса серверов, текст и аудио не записываются. Старые записи вытесняются.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+    val hasEntries = vm.diagnosticsText.isNotBlank()
+    OutlinedButton(onClick = onExport, enabled = hasEntries, modifier = Modifier.fillMaxWidth()) { Text("Выгрузить в файл") }
+    OutlinedButton(onClick = onCopy, enabled = hasEntries, modifier = Modifier.fillMaxWidth()) { Text("Скопировать в буфер обмена") }
+    Row {
+        TextButton(onClick = vm::refreshDiagnostics) { Text("Обновить") }
+        TextButton(onClick = { confirmClear = true }, enabled = hasEntries) { Text("Очистить") }
+    }
+    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+    val journal = vm.diagnosticsText
+    if (journal.isBlank()) Text("Журнал пуст.")
+    else SelectionContainer { Text(journal, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("diagnostics-journal")) }
+    if (confirmClear) AlertDialog(
+        onDismissRequest = { confirmClear = false },
+        title = { Text("Очистить журнал диагностики?") },
+        text = { Text("Будут удалены только записи диагностики. Документы, история, настройки и ключ не затрагиваются.") },
+        confirmButton = { TextButton(onClick = { vm.clearDiagnostics(); confirmClear = false }) { Text("Очистить") } },
+        dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Отмена") } },
+    )
 }
 
 @Composable private fun ModelsPanel(vm: AuthorViewModel, onImport: () -> Unit, onTest: () -> Unit) {
