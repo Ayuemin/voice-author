@@ -290,7 +290,7 @@ fun LibraryDrawer(
                         .align(Alignment.CenterStart)
                         .width(sheetDp)
                         .fillMaxHeight()
-                        .offset { IntOffset((state.offset.value * sheetPx).roundToInt(), 0) }
+                        .offset { IntOffset((state.offset * sheetPx).roundToInt(), 0) }
                         .semantics {
                             paneTitle = "Библиотека"
                             contentDescription = "Библиотека"
