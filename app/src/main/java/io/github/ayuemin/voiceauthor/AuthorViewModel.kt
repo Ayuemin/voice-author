@@ -1234,7 +1234,6 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         questionId: String,
         transform: (RebuildQuestion) -> RebuildQuestion,
     ) {
-        if (rebuildBusy) { rebuildStatus = "Переделка уже выполняется"; return }
         val book = current ?: return
         val attempt = book.rebuildAttempt(attemptId) ?: run { error = "Переделка не найдена"; return }
         if (attempt.status != RebuildStatus.Pending) { error = "Переделка уже завершена"; return }
@@ -1250,7 +1249,12 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         tick++
         viewModelScope.launch {
             if (!commitNotebook(book)) {
-                book.replaceRebuildAttempt(attempt)
+                // Restore only this question: a running rebuild may have stored its own state meanwhile.
+                book.rebuildAttempt(attemptId)?.takeIf { it.status == RebuildStatus.Pending }?.let { live ->
+                    book.replaceRebuildAttempt(
+                        live.withQuestions(live.questions.map { if (it.id == questionId) question else it })
+                    )
+                }
                 error = "Не удалось сохранить ответ"
             } else saveStatus = "Сохранено"
             tick++
@@ -1411,7 +1415,8 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         activeCorrection?.cancel(); activeEditorCancel?.cancel(); speech.close(); stopPlayback()
         writerScope.launch {
             withContext(NonCancellable) {
-                runCatching { writer.flush() }
+                // closeDrained is the barrier itself: it stops new work and waits for accepted writes
+                // with a deadline. flush() first would wait forever on a stuck sink, so it is skipped.
                 if (!writer.closeDrained(NotebookWriter.CLOSE_TIMEOUT_MS)) {
                     diagnostics.record(DiagnosticStage.DOCUMENT_WRITE, DiagnosticCode.CONFLICT)
                     saveStatus = "Не сохранено"
