@@ -1,6 +1,7 @@
 package io.github.ayuemin.voiceauthor
 
 import androidx.compose.ui.test.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertTrue
@@ -29,6 +30,13 @@ class EditorFlowTest {
         compose.onNodeWithTag("new-document").assertIsDisplayed()
         compose.onNodeWithTag("document-row-0").assertExists()
         compose.onNodeWithTag("document-row-0").performClick()
+        compose.onNodeWithTag("library-drawer-sheet").assertDoesNotExist()
+        val edgePx = 16f * compose.activity.resources.displayMetrics.density
+        compose.onNodeWithTag("writing-workspace").performTouchInput {
+            swipe(Offset(edgePx, center.y), Offset(width * 0.75f, center.y), durationMillis = 450)
+        }
+        compose.onNodeWithTag("library-drawer-sheet").assertIsDisplayed()
+        compose.onNodeWithContentDescription("К документу").performClick()
         compose.onNodeWithTag("editor").assertTextEquals("## Ручной заголовок\nПрога оказалась толковой.")
         compose.onNodeWithContentDescription("Чтение").performClick()
         compose.onNodeWithTag("reading").assertExists()

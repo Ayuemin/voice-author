@@ -130,7 +130,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
         when { vm.panel.isNotEmpty() -> backFromPanel(); vm.reading -> vm.reading = false; else -> vm.library() }
     }
     Box(Modifier.fillMaxSize()) {
-    LibraryDrawer(drawer, gesturesEnabled = vm.current != null && vm.panel.isEmpty() && confirm.isEmpty(), sheetContent = {
+    LibraryDrawer(drawer, modifier = Modifier.testTag("writing-workspace"), gesturesEnabled = vm.current != null && vm.panel.isEmpty() && confirm.isEmpty(), sheetContent = {
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             LibraryHeader(onSettings = { drawer.close(); vm.panel = "settings" }, onClose = { drawer.close() })
             Library(vm, Modifier.weight(1f), onSelected = { drawer.close() })
@@ -268,7 +268,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
 
 @Composable private fun LibraryHeader(onSettings: () -> Unit, onClose: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (onClose != null) IconButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "Закрыть библиотеку" }) { WorkspaceGlyph(WorkspaceIcon.Back) }
+        if (onClose != null) IconButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "К документу" }) { WorkspaceGlyph(WorkspaceIcon.Back) }
         Text("Библиотека", fontFamily = FontFamily.Serif, fontSize = 26.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
         IconButton(onClick = onSettings, modifier = Modifier.semantics { contentDescription = "Настройки" }) { WorkspaceGlyph(WorkspaceIcon.Settings) }
     }

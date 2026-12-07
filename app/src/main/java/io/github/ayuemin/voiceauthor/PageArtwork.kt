@@ -31,11 +31,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
-import kotlin.coroutines.coroutineContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -396,7 +396,11 @@ object PageImageStore {
                 work.delete()
             }
         }
-        coroutineContext.ensureActive()
+        // If the caller went away mid-import, drop the just-written file instead of leaking it.
+        if (!coroutineContext.isActive) {
+            outcome.getOrNull()?.let { runCatching { File(it).delete() } }
+            coroutineContext.ensureActive()
+        }
         outcome
     }
 

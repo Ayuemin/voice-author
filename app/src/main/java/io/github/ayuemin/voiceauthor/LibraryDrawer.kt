@@ -76,7 +76,8 @@ import kotlin.math.roundToInt
 class LibraryDrawerState(initiallyOpen: Boolean = false) {
 
     /** Drawer position: 0 = open, -1 = closed. Not animated while a finger drags. */
-    internal val offset = Animatable(if (initiallyOpen) 0f else -1f, visibilityThreshold = 0.001f)
+    internal var offset by mutableFloatStateOf(if (initiallyOpen) 0f else -1f)
+        private set
     internal var scope: CoroutineScope? = null
     private var settleJob: Job? = null
 
@@ -94,7 +95,7 @@ class LibraryDrawerState(initiallyOpen: Boolean = false) {
 
     /** Visible fraction of the sheet: 0 closed, 1 open. Safe in draw/layout code. */
     val progress: Float
-        get() = (offset.value + 1f).coerceIn(0f, 1f)
+        get() = (offset + 1f).coerceIn(0f, 1f)
 
     fun open() = settle(open = true)
 
@@ -103,17 +104,16 @@ class LibraryDrawerState(initiallyOpen: Boolean = false) {
     fun toggle() = settle(open = !isOpen)
 
     /** Called once per drag, before the first delta is applied. */
-    internal suspend fun startDrag() {
+    internal fun startDrag() {
         settleJob?.cancel()
-        offset.stop()
         isDragging = true
         isVisible = true
     }
 
     /** Applies a drag delta immediately (snap, no animation). */
-    internal suspend fun dragBy(widthFraction: Float) {
+    internal fun dragBy(widthFraction: Float) {
         if (!isDragging) return
-        offset.snapTo((offset.value + widthFraction).coerceIn(-1f, 0f))
+        offset = (offset + widthFraction).coerceIn(-1f, 0f)
     }
 
     internal fun settle(open: Boolean) {
@@ -134,7 +134,9 @@ class LibraryDrawerState(initiallyOpen: Boolean = false) {
             } else {
                 snap()
             }
-            offset.animateTo(if (open) 0f else -1f, spec)
+            Animatable(offset, visibilityThreshold = 0.001f).animateTo(if (open) 0f else -1f, spec) {
+                offset = value
+            }
             if (!isOpen) isVisible = false
         }
     }
@@ -143,7 +145,7 @@ class LibraryDrawerState(initiallyOpen: Boolean = false) {
     internal fun settleIfNeeded() {
         if (isDragging || scope == null) return
         val settled = if (isOpen) 0f else -1f
-        if (offset.value == settled) {
+        if (offset == settled) {
             if (isVisible != isOpen) isVisible = isOpen
         } else {
             settle(isOpen)
@@ -231,7 +233,7 @@ fun LibraryDrawer(
         val sheetDp = with(density) { sheetPx.toDp() }
 
         fun settleFrom(velocityPxPerSecond: Float) =
-            state.settle(settleOpen(state.offset.value, velocityPxPerSecond / sheetPx))
+            state.settle(settleOpen(state.offset, velocityPxPerSecond / sheetPx))
 
         Box(
             Modifier
@@ -376,8 +378,8 @@ private suspend fun PointerInputScope.detectHorizontalDrag(
     direction: Float,
     enabled: () -> Boolean,
     canStart: (Offset) -> Boolean,
-    onStart: suspend () -> Unit,
-    onDrag: suspend (Float) -> Unit,
+    onStart: () -> Unit,
+    onDrag: (Float) -> Unit,
     onEnd: (Float) -> Unit,
 ) {
     awaitEachGesture {
