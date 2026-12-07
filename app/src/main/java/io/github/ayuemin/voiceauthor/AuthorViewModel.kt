@@ -790,7 +790,10 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
             val outcome = try {
                 // NonCancellable: a claim that already reached the sink must not be unwound here, or
                 // memory would roll back to text the file no longer holds (NotebookWriter KDoc).
-                withContext(Dispatchers.IO + NonCancellable) { writer.submit(book.id, generation) { snapshot } }
+                // Keep the dispatcher hop inside this same-dispatcher cancellation shield.
+                withContext(NonCancellable) {
+                    withContext(Dispatchers.IO) { writer.submit(book.id, generation) { snapshot } }
+                }
             } catch (_: Exception) {
                 diagnostics.record(DiagnosticStage.DOCUMENT_WRITE, DiagnosticCode.STORAGE)
                 return false

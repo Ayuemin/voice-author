@@ -279,7 +279,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
             when (route) {
                 "settings" -> WorkspaceSettingsHome { child -> vm.panel = "settings/$child" }
                 "appearance" -> AppearanceSettings(vm)
-                "assistant" -> AssistantSettingsPanel(vm)
+                "assistant" -> AssistantSettingsScreen(vm)
                 "rebuild" -> {
                     val pending = vm.rebuildAttempts.lastOrNull { it.status == RebuildStatus.Pending }
                     val attempt = pending ?: vm.rebuildAttempts.lastOrNull()
@@ -736,25 +736,5 @@ internal fun outboxStateLabel(state: OutboxState): String = when (state) {
     OutboxState.FAILED -> "ошибка"
 }
 
-/**
- * Settings route `settings/assistant`. This screen hosts the network editor opt-in ONLY: the other
- * sections of [WritingAssistantSettings] need durable ViewModel state that does not exist yet, and a
- * field that cannot be saved would silently lose the author's input.
- */
-@Composable private fun AssistantSettingsPanel(vm: AuthorViewModel) {
-    var note by remember { mutableStateOf("") }
-    AssistantOptInSection(
-        enabled = vm.preferences.networkEditorEnabled,
-        onEnabledChange = { enabled ->
-            vm.savePreferences(vm.preferences.copy(networkEditorEnabled = enabled))
-            note = if (enabled) "Сетевой ассистент разрешён" else "Сетевой ассистент выключен"
-        },
-    )
-    Text(
-        "Промпт ассистента, база знаний, правила стиля и общая папка публикаций пока не подключены " +
-            "к ViewModel: эти разделы появятся, когда у настроек будет надёжное хранение.",
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    if (note.isNotBlank()) Text(note, style = MaterialTheme.typography.labelSmall)
-}
+// `settings/assistant` is rendered by AssistantSettingsScreen, which wires the persisted prompt,
+// knowledge materials and shared publication folder to the existing domain APIs.

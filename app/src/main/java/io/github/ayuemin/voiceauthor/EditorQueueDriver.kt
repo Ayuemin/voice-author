@@ -3,6 +3,7 @@ package io.github.ayuemin.voiceauthor
 import java.io.IOException
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 
@@ -117,6 +118,7 @@ class EditorQueueDriver(private val hooks: Hooks) {
 
     private suspend fun deliver(operation: OutboxOperation): Outcome {
         val text = try {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             hooks.send(operation)
         } catch (cancelled: CancellationException) {
             persistUnknownIgnoringFailure(operation)

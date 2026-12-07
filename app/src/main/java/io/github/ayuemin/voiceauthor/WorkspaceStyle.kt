@@ -72,7 +72,7 @@ private val workspaceLinks = listOf(
     SettingLink("Оформление", "Тема, фон страницы и шрифты", WorkspaceIcon.Page, "appearance"),
     SettingLink("Диктовка и модели", "Распознавание и исходный звук", WorkspaceIcon.Mic, "models"),
     SettingLink("Корректор и промпты", "Модель, инструкции и словари", WorkspaceIcon.Note, "correction"),
-    SettingLink("Пишущий ассистент", "Сетевой редактор и исходящие запросы", WorkspaceIcon.Edit, "assistant"),
+    SettingLink("Пишущий ассистент", "Промпт, база знаний и папка публикаций", WorkspaceIcon.Edit, "assistant"),
     SettingLink("Экспорт", "Форматы и авторские пометки", WorkspaceIcon.Export, "export"),
     SettingLink("Диагностика", "Локальный журнал", WorkspaceIcon.Pulse, "diagnostics"),
     SettingLink("Компоненты и лицензии", "Сторонние библиотеки и модели", WorkspaceIcon.Book, "licenses"),

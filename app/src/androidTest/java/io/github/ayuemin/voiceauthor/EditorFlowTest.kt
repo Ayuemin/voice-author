@@ -148,18 +148,14 @@ class EditorFlowTest {
         compose.onNodeWithText("Сохранить Markdown").assertDoesNotExist()
     }
 
-    /**
-     * The `settings/assistant` route exists and hosts the network editor opt-in only: the toggle
-     * writes [AppPreferences.networkEditorEnabled], and the sections that would need ViewModel
-     * state the app does not have yet (prompt, knowledge, style, folder) are not shown at all.
-     */
-    @Test fun assistantSettingsHostOnlyTheNetworkOptIn() {
+    /** The assistant settings expose network permission, the prompt and the knowledge base. */
+    @Test fun assistantSettingsShowControlsAndPersistNetworkOptIn() {
         compose.waitUntil(10000) { !compose.activity.author.loading }
         compose.onNodeWithContentDescription("Настройки").performClick()
         compose.onNodeWithText("Пишущий ассистент").performScrollTo().performClick()
         compose.onNodeWithText("Сетевой ассистент").assertIsDisplayed()
-        compose.onNodeWithTag("assistant-prompt").assertDoesNotExist()
-        compose.onNodeWithTag("assistant-knowledge-add").assertDoesNotExist()
+        compose.onNodeWithTag("assistant-prompt").assertExists()
+        compose.onNodeWithTag("assistant-knowledge-add").assertExists()
         compose.onNodeWithTag("assistant-opt-in-switch").performScrollTo().performClick()
         compose.runOnIdle { assertTrue(compose.activity.author.preferences.networkEditorEnabled) }
         // Restore the default so the other flows keep seeing a disabled editor.
