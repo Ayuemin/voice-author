@@ -1056,6 +1056,263 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         return true
     }
 
+    // ---- Explicit full rebuild -------------------------------------------------------------------
+    // One durable path through RebuildCoordinator: the pending attempt is stored before the
+    // request, a candidate is only stored (never applied), and applying is the only action that
+    // rewrites the article — in one commit together with the terminal attempt. Questions and
+    // answers live on the stored attempt, so a deferred question survives reopening.
+
+    /** Explicit rebuild attempts of the open document, oldest first. Compose-observable. */
+    val rebuildAttempts: List<RebuildAttempt> get() { tick; return current?.rebuildAttempts.orEmpty() }
+
+    /** True while one explicit rebuild command (start, apply, decline, clarify) is running. */
+    var rebuildBusy by mutableStateOf(false); private set
+
+    /** Human-readable state of the last rebuild command; "" before the first one. */
+    var rebuildStatus by mutableStateOf(""); private set
+
+    /** The explicit user action that starts a rebuild; nothing is sent or applied implicitly. */
+    fun startRebuild() = runRebuild(network = true) { coordinator -> coordinator.prepare() }
+
+    /** Applies the exact stored candidate once, through the atomic notebook transaction. */
+    fun applyRebuild(attemptId: String) = runRebuild(network = false) { coordinator -> coordinator.apply(attemptId) }
+
+    /** Discards the attempt without touching the article text; safe even during dictation. */
+    fun declineRebuild(attemptId: String) =
+        runRebuild(network = false, idle = false) { coordinator -> coordinator.decline(attemptId) }
+
+    /** Starts a new attempt from the original snapshot plus the previous candidate and [clarification]. */
+    fun clarifyRebuild(attemptId: String, clarification: String) =
+        runRebuild(network = true) { coordinator -> coordinator.retry(attemptId, clarification) }
+
+    /** Stores the author's answer on one question of a pending attempt; never edits the article. */
+    fun answerQuestion(attemptId: String, questionId: String, text: String) {
+        if (text.isBlank()) { error = "Пустой ответ"; return }
+        updateQuestion(attemptId, questionId) { question ->
+            question.withStatus(RebuildQuestionStatus.Answered, nextAnswer = text)
+        }
+    }
+
+    /** Leaves a question open as [RebuildQuestionStatus.Deferred]; it stays stored and visible. */
+    fun deferQuestion(attemptId: String, questionId: String) {
+        updateQuestion(attemptId, questionId) { question ->
+            question.withStatus(RebuildQuestionStatus.Deferred, nextVisible = true)
+        }
+    }
+
+    private fun runRebuild(
+        network: Boolean,
+        idle: Boolean = true,
+        block: suspend (RebuildCoordinator) -> RebuildOutcome,
+    ) {
+        if (rebuildBusy) return
+        if (idle && isRecording) { error = "Сначала заверши диктовку"; return }
+        val book = current ?: run { error = "Нет открытого документа"; return }
+        if (network && !networkReady()) return
+        rebuildBusy = true
+        viewModelScope.launch {
+            try {
+                val coordinator = rebuildCoordinator(book.id, network) ?: return@launch
+                handleRebuildOutcome(block(coordinator))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = failure.message?.take(220) ?: "Переделка не выполнена"
+            } finally {
+                rebuildBusy = false
+                tick++
+            }
+        }
+    }
+
+    /** Cheap pre-flight of the network preconditions; nothing is sent and no key is read. */
+    private fun networkReady(): Boolean {
+        if (!preferences.networkEditorEnabled) {
+            error = "Редактор выключен: разреши исходящие запросы в настройках."; return false
+        }
+        if (editorFingerprint().isBlank()) {
+            error = "Выбери endpoint и модель редактора в настройках."; return false
+        }
+        if (!hasInternet()) {
+            error = "Нет сети: переделка не отправлена, текст не изменён."; return false
+        }
+        return true
+    }
+
+    private suspend fun rebuildCoordinator(notebookId: String, network: Boolean): RebuildCoordinator? {
+        // Apply and decline never reach the network, so they build no settings and read no files.
+        if (!network) return RebuildCoordinator(RebuildHooksImpl(notebookId), NoRebuildTransport)
+        // Decrypting the key touches the keystore and the disk, so it stays off the main thread.
+        val key = try {
+            withContext(Dispatchers.IO) { secretStore.get() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            error = "Ключ недоступен. Введи его заново."; return null
+        }
+        if (key.isBlank()) { error = "Ключ недоступен. Введи его заново."; return null }
+        val settings = EditorSettings(preferences.endpoint, preferences.correctionModel, key)
+        val context = EditorContext(
+            systemInstructions = preferences.editorSystemPrompt,
+            knowledge = KnowledgeMaterials.contextMaterials(app, preferences),
+        )
+        return RebuildCoordinator(RebuildHooksImpl(notebookId), SemanticEditorTransport(editorClient, settings, context))
+    }
+
+    /** Commands that never send anything; touching it would be a programming error, not a request. */
+    private object NoRebuildTransport : RebuildTransport {
+        override suspend fun rebuild(request: RebuildRequest): RebuildResult =
+            throw IllegalStateException("Переделка без запроса")
+
+        override suspend fun ask(request: EditorQuestionRequest): QuestionAnswer =
+            throw IllegalStateException("Вопрос без запроса")
+    }
+
+    private fun handleRebuildOutcome(outcome: RebuildOutcome) {
+        tick++
+        when (outcome) {
+            is RebuildOutcome.Preview -> {
+                rebuildStatus = "Вариант готов к проверке"
+                error = ""
+                focusRebuildPanel(outcome.attempt.notebookId)
+            }
+            is RebuildOutcome.Applied -> {
+                rebuildStatus = "Переделка применена"
+                error = ""
+                if (current?.id == outcome.attempt.notebookId) {
+                    // The whole article was replaced: drop the undo stack and any stale editor buffer.
+                    undo.clear(); redo.clear(); editorReset++
+                }
+                focusRebuildPanel(outcome.attempt.notebookId)
+            }
+            is RebuildOutcome.Conflict -> {
+                // Both texts are kept: the article is untouched, the candidate stays stored.
+                rebuildStatus = "Конфликт: текст не изменён"
+                error = "Текст в редакторе изменился там, где был исходник. Автоматической замены нет: твой текст сохранён, вариант остался для проверки."
+                focusRebuildPanel(outcome.attempt.notebookId)
+            }
+            is RebuildOutcome.Answered -> {
+                rebuildStatus = "Ответ сохранён"
+                error = ""
+            }
+            is RebuildOutcome.Rejected -> {
+                rebuildStatus = "Не начато"
+                error = outcome.reason
+            }
+            is RebuildOutcome.Failed -> {
+                rebuildStatus = if (outcome.definite) "Ошибка переделки" else "Результат неизвестен"
+                error = outcome.message
+            }
+            is RebuildOutcome.Closed -> {
+                rebuildStatus = when (outcome.attempt.status) {
+                    RebuildStatus.Applied -> "Переделка применена"
+                    RebuildStatus.Declined -> "Переделка отклонена"
+                    RebuildStatus.Stale -> "Переделка устарела: статья изменилась"
+                    RebuildStatus.Failed -> "Переделка не удалась"
+                    RebuildStatus.Pending -> "Переделка ждёт решения"
+                }
+                if (outcome.attempt.status == RebuildStatus.Stale) {
+                    error = outcome.attempt.terminalReason ?: "Статья изменилась за время запроса. Текст не изменён."
+                }
+            }
+        }
+    }
+
+    /** Opens the review panel only when the attempt belongs to the document now on screen. */
+    private fun focusRebuildPanel(notebookId: String) {
+        if (current?.id == notebookId) panel = "rebuild"
+    }
+
+    private fun updateQuestion(
+        attemptId: String,
+        questionId: String,
+        transform: (RebuildQuestion) -> RebuildQuestion,
+    ) {
+        val book = current ?: return
+        val attempt = book.rebuildAttempt(attemptId) ?: run { error = "Переделка не найдена"; return }
+        if (attempt.status != RebuildStatus.Pending) { error = "Переделка уже завершена"; return }
+        val question = attempt.questions.firstOrNull { it.id == questionId }
+            ?: run { error = "Вопрос не найден"; return }
+        val updatedQuestion = transform(question)
+        if (updatedQuestion == question) return
+        val updated = attempt.withQuestions(
+            attempt.questions.map { if (it.id == questionId) updatedQuestion else it }
+        )
+        if (!book.replaceRebuildAttempt(updated)) { error = "Не удалось обновить вопрос"; return }
+        error = ""
+        tick++
+        viewModelScope.launch {
+            if (!commitNotebook(book)) {
+                book.replaceRebuildAttempt(attempt)
+                error = "Не удалось сохранить ответ"
+            } else saveStatus = "Сохранено"
+            tick++
+        }
+    }
+
+    /** Stores/updates one attempt on a notebook; returned false means nothing changed. */
+    private fun storeAttempt(book: Notebook, attempt: RebuildAttempt): Boolean =
+        if (book.rebuildAttempt(attempt.id) == null) book.addRebuildAttempt(attempt)
+        else book.replaceRebuildAttempt(attempt)
+
+    private fun restoreAttempt(book: Notebook, previous: RebuildAttempt?, attemptId: String) {
+        if (previous == null) book.removeRebuildAttempt(attemptId)
+        else book.replaceRebuildAttempt(previous)
+    }
+
+    private inner class RebuildHooksImpl(private val notebookId: String) : RebuildHooks {
+        override suspend fun snapshot(): RebuildSnapshot {
+            val book = bookById(notebookId)
+                ?: throw IllegalStateException("Документ переделки не найден")
+            return RebuildSnapshot(book.id, book.revision, book.document.text, book.rebuildAttempts.toList())
+        }
+
+        override suspend fun save(attempt: RebuildAttempt): Boolean {
+            val book = bookById(notebookId) ?: return false
+            val previous = book.rebuildAttempt(attempt.id)
+            if (!storeAttempt(book, attempt)) return false
+            if (!commitNotebook(book)) {
+                restoreAttempt(book, previous, attempt.id)
+                tick++
+                return false
+            }
+            saveStatus = "Сохранено"
+            tick++
+            return true
+        }
+
+        override suspend fun apply(attempt: RebuildAttempt, text: String): Boolean {
+            val book = bookById(notebookId) ?: return false
+            val previous = book.rebuildAttempt(attempt.id)
+            val segments = book.document.segments.toList()
+            val events = book.document.events.toSet()
+            val historySize = book.history.size
+            val revision = book.revision
+            val updatedAt = book.updatedAt
+            if (!storeAttempt(book, attempt)) return false
+            // The article as it was before this attempt stays recoverable in history.
+            book.checkpoint("Перед применением переделки")
+            book.document.applyRebuildText(text)
+            book.checkpoint("Переделка статьи")
+            book.revision++
+            book.updatedAt = System.currentTimeMillis()
+            if (!commitNotebook(book)) {
+                // Nothing is durable: roll the whole in-memory transaction back.
+                book.document.segments.clear(); book.document.segments += segments
+                book.document.events.clear(); book.document.events += events
+                while (book.history.size > historySize) book.history.removeAt(book.history.lastIndex)
+                restoreAttempt(book, previous, attempt.id)
+                book.revision = revision
+                book.updatedAt = updatedAt
+                tick++
+                return false
+            }
+            saveStatus = "Сохранено"
+            tick++
+            return true
+        }
+    }
+
     /**
      * Extends the pending dictation batch with one freshly finalized chunk that now occupies
      * [start] until [end] of the article, and flushes it at the agreed volume. Pause never flushes.

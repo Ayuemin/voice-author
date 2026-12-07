@@ -154,7 +154,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
     val completedCommand = remember(vm.pendingCommand) { vm.pendingCommand }
     val commandNote = when {
         commandAvailable && completedCommand == null -> ""
-        commandAvailable -> "Правка записана: ${completedCommand?.text?.take(80).orEmpty()}. Применение подключается отдельно; текст не изменён."
+        commandAvailable -> "Правка записана: ${completedCommand?.text?.take(80).orEmpty()}. Отправь её кнопкой «Отправить правку» в очереди редактора."
         else -> "Недоступно: нужны настройка правки и сеть"
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -217,6 +217,9 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                             DropdownMenuItem(text = { Text("История") }, onClick = { overflow = false; vm.panel = "history" })
                             DropdownMenuItem(text = { Text("Экспорт статьи") }, onClick = { overflow = false; vm.panel = "export" })
                             DropdownMenuItem(text = { Text("Обработать выделение") }, onClick = { overflow = false; selectedCorrection = editor.selection; confirm = "correct-selection" }, enabled = !vm.reading && !editor.selection.collapsed)
+                            // Reading mode hides the editing strip, so a pending rebuild and its open
+                            // questions are also reachable through this reserved menu item.
+                            DropdownMenuItem(text = { Text("Переделка статьи") }, onClick = { overflow = false; vm.panel = "rebuild" }, enabled = vm.current != null)
                             DropdownMenuItem(text = { Text("Исходное аудио") }, onClick = { overflow = false; vm.panel = "audio" })
                             DropdownMenuItem(text = { Text("Переименовать") }, onClick = { overflow = false; rename = vm.current?.title.orEmpty(); confirm = "rename" })
                             DropdownMenuItem(text = { Text("В корзину") }, onClick = { overflow = false; confirm = "trash" }, enabled = !vm.isRecording && !vm.correcting)
@@ -225,6 +228,16 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                 }
                 HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = .3f))
                 if (vm.error.isNotBlank()) Notice(vm)
+                // A pending rebuild is never applied implicitly: the bar only says that a candidate
+                // waits for the author's decision and opens the review panel.
+                val pendingRebuild = vm.current?.rebuildAttempts?.lastOrNull { it.status == RebuildStatus.Pending }
+                val rebuildQuestions = pendingRebuild?.questions.orEmpty().any {
+                    it.visible && (it.status == RebuildQuestionStatus.Open || it.status == RebuildQuestionStatus.Deferred)
+                }
+                if (pendingRebuild != null && !vm.reading) {
+                    RebuildPendingBar(hasQuestions = rebuildQuestions, onOpen = { vm.panel = "rebuild" })
+                }
+                if (!vm.reading) EditorStatusStrip(vm, editor)
                 // Page work area: the only place a rightward swipe may open the library drawer,
                 // in both editing and reading mode. The header and toolbar stay outside it.
                 PageBackdrop(vm.preferences.activeArtwork(), Modifier.weight(1f).fillMaxWidth().libraryDrawerPage(drawer).testTag("page-region")) {
@@ -266,6 +279,31 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
             when (route) {
                 "settings" -> WorkspaceSettingsHome { child -> vm.panel = "settings/$child" }
                 "appearance" -> AppearanceSettings(vm)
+                "assistant" -> AssistantSettingsPanel(vm)
+                "rebuild" -> {
+                    val pending = vm.rebuildAttempts.lastOrNull { it.status == RebuildStatus.Pending }
+                    val attempt = pending ?: vm.rebuildAttempts.lastOrNull()
+                    if (attempt == null) {
+                        Text("Переделок пока нет. Переделка готовит новый вариант статьи и показывает его до применения.")
+                        Button(onClick = { vm.startRebuild() }, enabled = !vm.rebuildBusy && vm.current != null, modifier = Modifier.testTag("rebuild-start")) {
+                            Text("Переделать статью")
+                        }
+                    } else {
+                        RebuildReviewPanel(
+                            attempt = attempt,
+                            currentText = vm.text,
+                            onApply = { vm.applyRebuild(attempt.id) },
+                            onDecline = { vm.declineRebuild(attempt.id) },
+                            onClarify = { clarification -> vm.clarifyRebuild(attempt.id, clarification) },
+                            onAnswerQuestion = { question, text -> vm.answerQuestion(attempt.id, question.id, text) },
+                            onDeferQuestion = { question -> vm.deferQuestion(attempt.id, question.id) },
+                        )
+                    }
+                    if (vm.rebuildBusy) Text("Идёт переделка…", style = MaterialTheme.typography.bodySmall)
+                    vm.rebuildStatus.takeIf { it.isNotBlank() }?.let { status ->
+                        Text(status, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("rebuild-status"))
+                    }
+                }
                 "correction" -> CorrectionSettingsPanel(vm)
                 "diagnostics" -> DiagnosticsPanel(vm, onExport = { vm.prepareDiagnosticsExport(); diagnosticsFile.launch("voice-author-diagnostics.txt") }, onCopy = { clipboard.setText(AnnotatedString(vm.diagnosticsExportText())); vm.error = "Журнал диагностики скопирован" })
                 "licenses" -> {
@@ -439,7 +477,7 @@ internal fun captureStatusLine(mode: CaptureMode?, transitioning: Boolean, comma
 
 @Composable private fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) { Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) { Text(label, Modifier.weight(1f)); Switch(checked, change) } }
 @OptIn(ExperimentalLayoutApi::class) @Composable private fun FlowButtons(labels: List<String>, action: (String) -> Unit) { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { labels.forEach { label -> OutlinedButton(onClick = { action(label) }) { Text(label) } } } }
-private fun panelTitle(value: String) = when (value) { "settings" -> "Настройки"; "appearance" -> "Оформление"; "correction" -> "Корректор и промпты"; "models" -> "Диктовка и модели"; "format" -> "Форматирование"; "history" -> "История версий"; "suggestions" -> "Замечания"; "export" -> "Экспорт статьи"; "audio" -> "Исходное аудио"; "licenses" -> "Компоненты и лицензии"; "diagnostics" -> "Диагностика"; else -> "" }
+private fun panelTitle(value: String) = when (value) { "settings" -> "Настройки"; "appearance" -> "Оформление"; "assistant" -> "Пишущий ассистент"; "rebuild" -> "Переделка статьи"; "correction" -> "Корректор и промпты"; "models" -> "Диктовка и модели"; "format" -> "Форматирование"; "history" -> "История версий"; "suggestions" -> "Замечания"; "export" -> "Экспорт статьи"; "audio" -> "Исходное аудио"; "licenses" -> "Компоненты и лицензии"; "diagnostics" -> "Диагностика"; else -> "" }
 private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(value))
 
 @Composable private fun CorrectionSettingsPanel(vm: AuthorViewModel) {
@@ -613,4 +651,110 @@ private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Lo
             Text("Исходный текст:\n$before", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
         }
     }
+}
+
+/** Compact "a rebuild is waiting" line over the editor; it only opens the committed review panel. */
+@Composable private fun RebuildPendingBar(hasQuestions: Boolean, onOpen: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth()
+            .background(MaterialTheme.colorScheme.secondaryContainer)
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .testTag("rebuild-pending"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (hasQuestions) "Переделка ждёт проверки · есть вопросы" else "Переделка ждёт проверки",
+            Modifier.weight(1f),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+        )
+        TextButton(onClick = onOpen) { Text("Проверить") }
+    }
+}
+
+/**
+ * Compact status of the durable editor queue. Counts come from [AuthorViewModel.editorQueue]; retry
+ * is offered only for UNKNOWN/FAILED (a new attempt under a new id), discard for anything unresolved.
+ * "Отправить очередь" is the one explicit send; nothing here applies text on its own.
+ */
+@Composable private fun EditorStatusStrip(vm: AuthorViewModel, editor: EditorActions) {
+    vm.tick
+    val queue = vm.editorQueue
+    val pendingCommand = vm.pendingCommand
+    Column(
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(horizontal = 16.dp, vertical = 4.dp).testTag("editor-queue"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (queue.isEmpty()) "Очередь редактора пуста" else "Очередь редактора: ${queue.size}",
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            // "↓ В конец" lives in the editor itself: MechanismEditor already renders it through the
+            // host's [EditorActions.appendIntent], so the strip does not add a second live node.
+            TextButton(
+                onClick = { vm.drainEditorQueue() },
+                enabled = queue.any { it.state == OutboxState.QUEUED },
+                modifier = Modifier.testTag("editor-queue-send"),
+            ) { Text("Отправить очередь") }
+        }
+        // The published command is not in the queue yet: sending it is the existing ViewModel path.
+        if (pendingCommand != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Правка записана, ждёт отправки", Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+                TextButton(
+                    onClick = { vm.sendPendingCommand() },
+                    modifier = Modifier.testTag("editor-queue-send-command"),
+                ) { Text("Отправить правку") }
+            }
+        }
+        queue.forEach { operation ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "${if (operation.kind == OutboxKind.COMMAND) "правка" else "диктовка"} · ${outboxStateLabel(operation.state)} · ${operation.text.take(40)}",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 2,
+                )
+                if (operation.state == OutboxState.UNKNOWN || operation.state == OutboxState.FAILED) {
+                    TextButton(onClick = { vm.retryEditorOperation(operation.id) }, modifier = Modifier.testTag("editor-queue-retry")) { Text("Повторить") }
+                }
+                TextButton(onClick = { vm.discardEditorOperation(operation.id) }, modifier = Modifier.testTag("editor-queue-discard")) { Text("Убрать") }
+            }
+        }
+        if (vm.editorQueueStatus.isNotBlank()) Text(vm.editorQueueStatus, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+internal fun outboxStateLabel(state: OutboxState): String = when (state) {
+    OutboxState.QUEUED -> "ждёт отправки"
+    OutboxState.SENDING -> "отправляется"
+    OutboxState.UNKNOWN -> "результат неизвестен"
+    OutboxState.FAILED -> "ошибка"
+}
+
+/**
+ * Settings route `settings/assistant`. This screen hosts the network editor opt-in ONLY: the other
+ * sections of [WritingAssistantSettings] need durable ViewModel state that does not exist yet, and a
+ * field that cannot be saved would silently lose the author's input.
+ */
+@Composable private fun AssistantSettingsPanel(vm: AuthorViewModel) {
+    var note by remember { mutableStateOf("") }
+    AssistantOptInSection(
+        enabled = vm.preferences.networkEditorEnabled,
+        onEnabledChange = { enabled ->
+            vm.savePreferences(vm.preferences.copy(networkEditorEnabled = enabled))
+            note = if (enabled) "Сетевой ассистент разрешён" else "Сетевой ассистент выключен"
+        },
+    )
+    Text(
+        "Промпт ассистента, база знаний, правила стиля и общая папка публикаций пока не подключены " +
+            "к ViewModel: эти разделы появятся, когда у настроек будет надёжное хранение.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    if (note.isNotBlank()) Text(note, style = MaterialTheme.typography.labelSmall)
 }

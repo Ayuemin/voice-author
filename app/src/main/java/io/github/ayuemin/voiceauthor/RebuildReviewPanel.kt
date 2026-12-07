@@ -277,7 +277,7 @@ private fun QuestionSection(
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(
-                    onClick = { onAnswerQuestion(question, draft) },
+                    onClick = { onAnswerQuestion(question, drafts[question.id].orEmpty()) },
                     enabled = draft.isNotBlank(),
                     modifier = Modifier.testTag("rebuild-question-submit")
                 ) { Text("Ответить") }

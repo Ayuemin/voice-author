@@ -72,13 +72,14 @@ private val workspaceLinks = listOf(
     SettingLink("Оформление", "Тема, фон страницы и шрифты", WorkspaceIcon.Page, "appearance"),
     SettingLink("Диктовка и модели", "Распознавание и исходный звук", WorkspaceIcon.Mic, "models"),
     SettingLink("Корректор и промпты", "Модель, инструкции и словари", WorkspaceIcon.Note, "correction"),
+    SettingLink("Пишущий ассистент", "Сетевой редактор и исходящие запросы", WorkspaceIcon.Edit, "assistant"),
     SettingLink("Экспорт", "Форматы и авторские пометки", WorkspaceIcon.Export, "export"),
     SettingLink("Диагностика", "Локальный журнал", WorkspaceIcon.Pulse, "diagnostics"),
     SettingLink("Компоненты и лицензии", "Сторонние библиотеки и модели", WorkspaceIcon.Book, "licenses"),
 )
 
 @Composable internal fun WorkspaceSettingsHome(navigate: (String) -> Unit) {
-    listOf("Рабочее место" to workspaceLinks.take(3), "Данные и справка" to workspaceLinks.drop(3)).forEach { (heading, links) ->
+    listOf("Рабочее место" to workspaceLinks.take(4), "Данные и справка" to workspaceLinks.drop(4)).forEach { (heading, links) ->
         Text(heading, Modifier.padding(start = 16.dp, top = 14.dp, bottom = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
         Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainerLow) {
             Column {

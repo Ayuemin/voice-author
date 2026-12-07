@@ -119,7 +119,11 @@ class RebuildReviewPanelTest {
         compose.onNodeWithTag("rebuild-question-status").assertTextEquals("Отложен")
         compose.onNodeWithTag("rebuild-question-voice").performClick()
         assertEquals("b", voiced)
+        // Focus the field before typing: IME injection needs a live focus owner on a device.
+        compose.onNodeWithTag("rebuild-question-answer").performClick()
         compose.onNodeWithTag("rebuild-question-answer").performTextInput("второй")
+        compose.waitForIdle()
+        compose.onNodeWithTag("rebuild-question-submit").assertIsEnabled()
         compose.onNodeWithTag("rebuild-question-submit").performClick()
         assertEquals("b" to "второй", answered)
         compose.onNodeWithTag("rebuild-question-defer").performClick()

@@ -205,6 +205,10 @@ class NotebookWriter(private val sink: (NotebookSnapshot) -> Unit) : AutoCloseab
     }
 
     /**
+     * Stops accepting new submissions and waits until every accepted write has passed its sink.
+     * It is a blocking JVM barrier, not a suspending one, so this writer is never extended by the
+     * caller's dispatcher. Call it only from a thread that is not holding the writer's own locks.
+     *
      * Suspends until no [submit] is running or waiting, i.e. every accepted write has passed its sink.
      * A true quiescence point: combining it with [close] leaves no window for a later sink call.
      */
@@ -227,10 +231,25 @@ class NotebookWriter(private val sink: (NotebookSnapshot) -> Unit) : AutoCloseab
      * never dropped by shutdown: it either committed before `close` returned or its ticket was stale.
      */
     override fun close() {
+        closeDrained(CLOSE_TIMEOUT_MS)
+    }
+
+    /**
+     * Same barrier with a deadline. Returns true when every accepted write finished, false when the
+     * deadline expired (the caller can then report an incomplete shutdown instead of hanging).
+     */
+    fun closeDrained(timeoutMs: Long): Boolean {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
         synchronized(state) {
             closed = true
             // Kotlin's Any hides the JVM monitor methods, so call them through java.lang.Object.
-            while (pending > 0) (state as java.lang.Object).wait()
+            val monitor = state as java.lang.Object
+            while (pending > 0) {
+                val left = (deadline - System.nanoTime()) / 1_000_000L
+                if (left <= 0L) return false
+                monitor.wait(left)
+            }
+            return true
         }
     }
 
@@ -246,5 +265,10 @@ class NotebookWriter(private val sink: (NotebookSnapshot) -> Unit) : AutoCloseab
             idle.complete(Unit)
             (state as java.lang.Object).notifyAll()
         }
+    }
+
+    companion object {
+        /** How long [close] may wait for an accepted write; a stuck sink must not hang the process. */
+        const val CLOSE_TIMEOUT_MS = 3_000L
     }
 }

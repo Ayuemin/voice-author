@@ -147,6 +147,40 @@ class EditorFlowTest {
         compose.onNodeWithText("Сохранять авторские пометки").assertIsDisplayed()
         compose.onNodeWithText("Сохранить Markdown").assertDoesNotExist()
     }
+
+    /**
+     * The `settings/assistant` route exists and hosts the network editor opt-in only: the toggle
+     * writes [AppPreferences.networkEditorEnabled], and the sections that would need ViewModel
+     * state the app does not have yet (prompt, knowledge, style, folder) are not shown at all.
+     */
+    @Test fun assistantSettingsHostOnlyTheNetworkOptIn() {
+        compose.waitUntil(10000) { !compose.activity.author.loading }
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        compose.onNodeWithText("Пишущий ассистент").performScrollTo().performClick()
+        compose.onNodeWithText("Сетевой ассистент").assertIsDisplayed()
+        compose.onNodeWithTag("assistant-prompt").assertDoesNotExist()
+        compose.onNodeWithTag("assistant-knowledge-add").assertDoesNotExist()
+        compose.onNodeWithTag("assistant-opt-in-switch").performScrollTo().performClick()
+        compose.runOnIdle { assertTrue(compose.activity.author.preferences.networkEditorEnabled) }
+        // Restore the default so the other flows keep seeing a disabled editor.
+        compose.onNodeWithTag("assistant-opt-in-switch").performClick()
+        compose.runOnIdle { assertFalse(compose.activity.author.preferences.networkEditorEnabled) }
+    }
+
+    /**
+     * The compact editor strip always shows the queue and one explicit send action, and a rebuild
+     * entry never appears without a pending attempt. Nothing on the strip applies text by itself.
+     */
+    @Test fun editorStripOffersOneExplicitSendAndNoRebuildWithoutAnAttempt() {
+        compose.waitUntil(10000) { !compose.activity.author.loading }
+        compose.onNodeWithTag("new-document").performClick()
+        compose.onNodeWithTag("editor-queue").assertExists()
+        compose.onNodeWithText("Отправить очередь").assertExists()
+        compose.onNodeWithText("Отправить правку").assertDoesNotExist()
+        compose.onNodeWithTag("rebuild-pending").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Меню").performClick()
+        compose.onNodeWithText("Переделка статьи").assertIsNotEnabled()
+    }
 }
 
 @RunWith(AndroidJUnit4::class)
