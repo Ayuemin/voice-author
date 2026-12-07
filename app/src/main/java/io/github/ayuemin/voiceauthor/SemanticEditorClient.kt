@@ -231,7 +231,7 @@ class SemanticEditorClient(
         request: VoiceEditRequest,
         cancellation: CorrectionCancellation = CorrectionCancellation(),
     ): VoiceEditResult {
-        val (check, usage) = send(settings, context, EditorAction.VOICE_EDIT, request.baseRevision, cancellation) {
+        val (check, usage) = send(settings, context, EditorAction.VOICE_EDIT, request.baseRevision, cancellation, payload = {
             JSONObject()
                 .put("article", request.articleText)
                 .put("target", JSONObject().put("start", request.target.start).put("end", request.target.end).put("text", request.target.text))
@@ -247,7 +247,7 @@ class SemanticEditorClient(
                 require(preservesNumbers(request.target.text, replacement)) { "Правка меняет числа" }
                 VoiceEditResult(id, request.baseRevision, replacement, reason, ProviderUsage())
             },
-        ) {
+        )
         return check.copy(usage = usage)
     }
 
@@ -257,7 +257,7 @@ class SemanticEditorClient(
         request: CleanupRequest,
         cancellation: CorrectionCancellation = CorrectionCancellation(),
     ): CleanupResult {
-        val (check, usage) = send(settings, context, EditorAction.CLEANUP, request.baseRevision, cancellation) {
+        val (check, usage) = send(settings, context, EditorAction.CLEANUP, request.baseRevision, cancellation, payload = {
             JSONObject()
                 .put("article", request.articleText)
                 .put("fragment", request.fragment)
@@ -270,7 +270,7 @@ class SemanticEditorClient(
                 require(preservesNumbers(request.fragment, text)) { "Очистка меняет числа" }
                 CleanupResult(id, request.baseRevision, text, ProviderUsage())
             },
-        ) {
+        )
         return check.copy(usage = usage)
     }
 
@@ -280,7 +280,7 @@ class SemanticEditorClient(
         request: RebuildRequest,
         cancellation: CorrectionCancellation = CorrectionCancellation(),
     ): RebuildResult {
-        val (check, usage) = send(settings, context, EditorAction.REBUILD, request.baseRevision, cancellation) {
+        val (check, usage) = send(settings, context, EditorAction.REBUILD, request.baseRevision, cancellation, payload = {
             JSONObject()
                 .put("article", request.articleText)
                 .put("previousVariant", request.previousVariant ?: JSONObject.NULL)
@@ -307,7 +307,7 @@ class SemanticEditorClient(
                 }
                 RebuildResult(id, request.baseRevision, candidate, questions, ProviderUsage())
             },
-        ) {
+        )
         return check.copy(usage = usage)
     }
 
@@ -317,7 +317,7 @@ class SemanticEditorClient(
         request: EditorQuestionRequest,
         cancellation: CorrectionCancellation = CorrectionCancellation(),
     ): QuestionAnswer {
-        val (check, usage) = send(settings, context, EditorAction.QUESTION, request.baseRevision, cancellation) {
+        val (check, usage) = send(settings, context, EditorAction.QUESTION, request.baseRevision, cancellation, payload = {
             JSONObject()
                 .put("article", request.articleText)
                 .put("question", request.question)
@@ -338,7 +338,7 @@ class SemanticEditorClient(
                 }
                 QuestionAnswer(id, request.baseRevision, answer, quotes, ProviderUsage())
             },
-        ) {
+        )
         return check.copy(usage = usage)
     }
 
