@@ -13,8 +13,6 @@ import org.json.JSONTokener
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-internal const val CORRECTION_PROMPT_LIMIT = 2000
-
 data class CorrectionSettings(val baseUrl: String, val model: String, val key: String, val userPrompt: String = "", val suggestionPrompt: String = "")
 data class CorrectionRequest(val targets: List<Segment>, val requestId: String = UUID.randomUUID().toString(), val baseRevision: Long = 0, val context: String = "")
 data class TextSuggestion(val segmentId: String, val start: Int, val end: Int, val original: String, val replacement: String, val reason: String, val category: String, val revision: Long)
@@ -72,8 +70,8 @@ class CorrectionClient(
         stage(DiagnosticStage.REQUEST_BUILD, null, DiagnosticCode.STARTED)
         val data = JSONObject().put("schemaVersion", 1).put("requestId", request.requestId).put("baseRevision", request.baseRevision)
             .put("readOnlyContext", request.context.takeLast(1024))
-            .put("userInstruction", settings.userPrompt.take(CORRECTION_PROMPT_LIMIT))
-            .put("suggestionInstruction", settings.suggestionPrompt.take(CORRECTION_PROMPT_LIMIT))
+            .put("userInstruction", settings.userPrompt)
+            .put("suggestionInstruction", settings.suggestionPrompt)
             .put("targets", JSONArray().apply { request.targets.forEach { put(JSONObject().put("segmentId", it.id).put("revision", it.revision).put("text", it.text)) } })
         val body = JSONObject().put("model", settings.model).put("stream", false).put("messages", JSONArray()
             .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))

@@ -277,13 +277,13 @@ private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Lo
     OutlinedTextField(key, { key = it }, label = { Text("API-ключ · Android Keystore") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true)
     TextButton(onClick = { key = "" }) { Text("Очистить ключ при сохранении") }
     Text("У ожидания ответа модели нет лимита. Чтобы остановить обработку, нажми кнопку отмены в редакторе.", style = MaterialTheme.typography.bodySmall)
-    OutlinedTextField(p.userPrompt, { p = p.copy(userPrompt = it.take(CORRECTION_PROMPT_LIMIT)) },
+    OutlinedTextField(p.userPrompt, { p = p.copy(userPrompt = it) },
         label = { Text("Промпт обработки текста") },
-        supportingText = { Text("Например: чаще разделяй длинные предложения. Защита авторского текста остаётся. ${p.userPrompt.length}/$CORRECTION_PROMPT_LIMIT") },
+        supportingText = { Text("Например: чаще разделяй длинные предложения. Защита авторского текста остаётся.") },
         modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5)
-    OutlinedTextField(p.suggestionPrompt, { p = p.copy(suggestionPrompt = it.take(CORRECTION_PROMPT_LIMIT)) },
+    OutlinedTextField(p.suggestionPrompt, { p = p.copy(suggestionPrompt = it) },
         label = { Text("Промпт замечаний") },
-        supportingText = { Text("Например: отмечай ошибки диктовки и повторы, не предлагай менять стиль. ${p.suggestionPrompt.length}/$CORRECTION_PROMPT_LIMIT") },
+        supportingText = { Text("Например: отмечай ошибки диктовки и повторы, не предлагай менять стиль.") },
         modifier = Modifier.fillMaxWidth(), minLines = 2, maxLines = 5)
     OutlinedTextField(p.authorWords, { p = p.copy(authorWords = it) }, label = { Text("Авторские слова · по одному в строке") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
     OutlinedTextField(p.technicalWords, { p = p.copy(technicalWords = it) }, label = { Text("Технические термины · слово=написание") }, modifier = Modifier.fillMaxWidth(), minLines = 3)

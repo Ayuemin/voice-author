@@ -45,8 +45,8 @@ class CorrectionClientTest {
             val user = messages.getJSONObject(1)
             assertEquals("user", user.getString("role"))
             val input = JSONObject(user.getString("content"))
-            assertEquals(editsPrompt.take(2000), input.getString("userInstruction"))
-            assertEquals(suggestionsPrompt.take(2000), input.getString("suggestionInstruction"))
+            assertEquals(editsPrompt, input.getString("userInstruction"))
+            assertEquals(suggestionsPrompt, input.getString("suggestionInstruction"))
             assertEquals("s1", input.getJSONArray("targets").getJSONObject(0).getString("segmentId"))
         }
     }
