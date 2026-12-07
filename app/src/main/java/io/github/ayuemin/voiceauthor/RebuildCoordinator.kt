@@ -112,7 +112,8 @@ interface RebuildHooks {
  *   the candidate stay available.
  * - [decline] and [apply] are idempotent because the model is; a terminal attempt is never rewritten.
  * - [retry] builds a follow-up from the stored previous variant: same original article, previous
- *   candidate and the new clarification are sent, and the follow-up keeps the previous attempt id.
+ *   candidate and the new clarification are sent. The follow-up is a NEW attempt with the previous
+ *   baseline, so the previous attempt stays readable as history.
  * - [ask] asks about the text under review (candidate, else original), anchors the question to its
  *   entity when that quote exists in the article, and stores the answer on the exact question.
  */

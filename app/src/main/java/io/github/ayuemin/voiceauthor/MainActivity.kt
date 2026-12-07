@@ -722,7 +722,7 @@ private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Lo
                 if (operation.state == OutboxState.UNKNOWN || operation.state == OutboxState.FAILED) {
                     TextButton(onClick = { vm.retryEditorOperation(operation.id) }, modifier = Modifier.testTag("editor-queue-retry")) { Text("Повторить") }
                 }
-                TextButton(onClick = { vm.discardEditorOperation(operation.id) }, modifier = Modifier.testTag("editor-queue-discard")) { Text("Убрать") }
+                TextButton(onClick = { vm.discardEditorOperation(operation.id) }, enabled = operation.state != OutboxState.SENDING, modifier = Modifier.testTag("editor-queue-discard")) { Text("Убрать") }
             }
         }
         if (vm.editorQueueStatus.isNotBlank()) Text(vm.editorQueueStatus, style = MaterialTheme.typography.labelSmall)

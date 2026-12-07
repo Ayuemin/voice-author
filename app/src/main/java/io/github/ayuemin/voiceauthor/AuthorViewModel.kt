@@ -788,7 +788,9 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
                 return false
             }
             val outcome = try {
-                withContext(Dispatchers.IO) { writer.submit(book.id, generation) { snapshot } }
+                // NonCancellable: a claim that already reached the sink must not be unwound here, or
+                // memory would roll back to text the file no longer holds (NotebookWriter KDoc).
+                withContext(Dispatchers.IO + NonCancellable) { writer.submit(book.id, generation) { snapshot } }
             } catch (_: Exception) {
                 diagnostics.record(DiagnosticStage.DOCUMENT_WRITE, DiagnosticCode.STORAGE)
                 return false
@@ -1047,10 +1049,14 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         return true
     }
 
-    /** Drops an operation without applying it. */
+    /** Drops an operation without applying it. A request already in the network is not droppable. */
     fun discardEditorOperation(operationId: String): Boolean {
         val book = current ?: return false
-        if (book.outbox.operations.none { it.id == operationId }) return false
+        val operation = book.outbox.operations.firstOrNull { it.id == operationId } ?: return false
+        if (operation.state == OutboxState.SENDING) {
+            error = "Запрос уже отправлен: дождись ответа, убрать его нельзя"
+            return false
+        }
         book.discardOutbox(operationId)
         saveNow(book)
         return true
@@ -1105,7 +1111,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         idle: Boolean = true,
         block: suspend (RebuildCoordinator) -> RebuildOutcome,
     ) {
-        if (rebuildBusy) return
+        if (rebuildBusy) { rebuildStatus = "Переделка уже выполняется"; return }
         if (idle && isRecording) { error = "Сначала заверши диктовку"; return }
         val book = current ?: run { error = "Нет открытого документа"; return }
         if (network && !networkReady()) return
@@ -1228,6 +1234,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         questionId: String,
         transform: (RebuildQuestion) -> RebuildQuestion,
     ) {
+        if (rebuildBusy) { rebuildStatus = "Переделка уже выполняется"; return }
         val book = current ?: return
         val attempt = book.rebuildAttempt(attemptId) ?: run { error = "Переделка не найдена"; return }
         if (attempt.status != RebuildStatus.Pending) { error = "Переделка уже завершена"; return }
@@ -1405,7 +1412,10 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         writerScope.launch {
             withContext(NonCancellable) {
                 runCatching { writer.flush() }
-                writer.close()
+                if (!writer.closeDrained(NotebookWriter.CLOSE_TIMEOUT_MS)) {
+                    diagnostics.record(DiagnosticStage.DOCUMENT_WRITE, DiagnosticCode.CONFLICT)
+                    saveStatus = "Не сохранено"
+                }
             }
             writerScope.cancel()
         }

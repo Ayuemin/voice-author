@@ -1,6 +1,7 @@
 package io.github.ayuemin.voiceauthor
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import org.junit.Assert.assertEquals
@@ -119,12 +120,13 @@ class RebuildReviewPanelTest {
         compose.onNodeWithTag("rebuild-question-status").assertTextEquals("Отложен")
         compose.onNodeWithTag("rebuild-question-voice").performClick()
         assertEquals("b", voiced)
-        // Focus the field before typing: IME injection needs a live focus owner on a device.
-        compose.onNodeWithTag("rebuild-question-answer").performClick()
-        compose.onNodeWithTag("rebuild-question-answer").performTextInput("второй")
+        // Replace text through semantics and fire the click as a semantics action: the soft keyboard
+        // resizes the panel, so a coordinate-based tap can land on shifted content.
+        compose.onNodeWithTag("rebuild-question-answer").performTextReplacement("второй")
         compose.waitForIdle()
         compose.onNodeWithTag("rebuild-question-submit").assertIsEnabled()
-        compose.onNodeWithTag("rebuild-question-submit").performClick()
+        compose.onNodeWithTag("rebuild-question-submit")
+            .performSemanticsAction(SemanticsActions.OnClick)
         assertEquals("b" to "второй", answered)
         compose.onNodeWithTag("rebuild-question-defer").performClick()
         assertEquals("b", deferred)
