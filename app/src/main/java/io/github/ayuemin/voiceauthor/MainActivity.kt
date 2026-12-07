@@ -153,10 +153,15 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                     Box {
                         IconButton(onClick = { overflow = true }, modifier = Modifier.semantics { contentDescription = "Меню" }) { Text("⋮", fontSize = 28.sp) }
                         DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
-                            listOf("Форматирование" to "format", "История" to "history", "Экспорт" to "export", "Замечания" to "suggestions", "Исходное аудио" to "audio", "STT и модели" to "models", "Настройки" to "settings", "Диагностика" to "diagnostics").forEach { (label, panel) -> DropdownMenuItem(text = { Text(label) }, onClick = { overflow = false; if (panel == "diagnostics") vm.refreshDiagnostics(); vm.panel = panel }) }
+                            // Settings, models and diagnostics have one route: the library header ⚙.
+                            // Formatting and suggestions are bottom toolbar buttons in both reading and
+                            // editing, so the menu no longer repeats them. Capture stop stays on the
+                            // existing record button until the new voice toolbar is integrated.
+                            DropdownMenuItem(text = { Text("История") }, onClick = { overflow = false; vm.panel = "history" })
+                            DropdownMenuItem(text = { Text("Экспорт статьи") }, onClick = { overflow = false; vm.panel = "export" })
                             DropdownMenuItem(text = { Text("Обработать выделение") }, onClick = { overflow = false; selectedCorrection = editor.selection; confirm = "correct-selection" }, enabled = !vm.reading && !editor.selection.collapsed)
+                            DropdownMenuItem(text = { Text("Исходное аудио") }, onClick = { overflow = false; vm.panel = "audio" })
                             DropdownMenuItem(text = { Text("Переименовать") }, onClick = { overflow = false; rename = vm.current?.title.orEmpty(); confirm = "rename" })
-                            DropdownMenuItem(text = { Text("Завершить сеанс") }, onClick = { overflow = false; vm.stopCapture() }, enabled = vm.isRecording)
                             DropdownMenuItem(text = { Text("В корзину") }, onClick = { overflow = false; confirm = "trash" }, enabled = !vm.isRecording && !vm.correcting)
                         }
                     }
@@ -191,8 +196,9 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
     }
     }
     val renderPanel: @Composable (String) -> Unit = { page ->
-            when (page) {
-                "settings" -> WorkspaceSettingsHome { route -> vm.panel = "settings/$route" }
+            val route = page.removePrefix("settings/")
+            when (route) {
+                "settings" -> WorkspaceSettingsHome { child -> vm.panel = "settings/$child" }
                 "appearance" -> AppearanceSettings(vm)
                 "correction" -> CorrectionSettingsPanel(vm)
                 "diagnostics" -> DiagnosticsPanel(vm, onExport = { vm.prepareDiagnosticsExport(); diagnosticsFile.launch("voice-author-diagnostics.txt") }, onCopy = { clipboard.setText(AnnotatedString(vm.diagnosticsExportText())); vm.error = "Журнал диагностики скопирован" })
@@ -218,9 +224,12 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                     TextButton(onClick = vm::stopPlayback) { Text("Остановить воспроизведение") }
                     if (vm.current?.document?.segments?.none { it.audio != null } != false) Text("Сохранённых записей нет. При выключенном хранении звук постоянно не записывается.")
                 }
-                "export" -> {
-                    Text("Экспорт не содержит статусов, ключей, истории и служебных ID.")
+                "export" -> if (settingsPage) {
+                    Text("Параметры действуют на выгрузку текущей статьи из меню документа.", style = MaterialTheme.typography.bodySmall)
                     Toggle("Сохранять авторские пометки", vm.preferences.includeNotes) { vm.savePreferences(vm.preferences.copy(includeNotes = it)) }
+                    Text("Экспорт не содержит статусов, ключей, истории и служебных ID.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("Выгрузка текущей статьи. Параметры экспорта — в общих настройках библиотеки.", style = MaterialTheme.typography.bodySmall)
                     if (vm.current != null) {
                     Button(onClick = { vm.prepareExport(false); markdown.launch("${vm.current?.title ?: "document"}.md") }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить Markdown") }
                     OutlinedButton(onClick = { vm.prepareExport(true); plain.launch("${vm.current?.title ?: "document"}.txt") }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить TXT") }
@@ -237,7 +246,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { backFromPanel() }, modifier = Modifier.semantics { contentDescription = "Назад" }) { WorkspaceGlyph(WorkspaceIcon.Back) }
-                    Text(panelTitle(route), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.headlineSmall)
+                    Text(if (route == "export") "Параметры экспорта" else panelTitle(route), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.headlineSmall)
                 }
                 if (vm.error.isNotBlank()) Notice(vm)
                 AnimatedContent(route, Modifier.fillMaxWidth().weight(1f), transitionSpec = {
@@ -322,7 +331,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
 
 @Composable private fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) { Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) { Text(label, Modifier.weight(1f)); Switch(checked, change) } }
 @OptIn(ExperimentalLayoutApi::class) @Composable private fun FlowButtons(labels: List<String>, action: (String) -> Unit) { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { labels.forEach { label -> OutlinedButton(onClick = { action(label) }) { Text(label) } } } }
-private fun panelTitle(value: String) = when (value) { "settings" -> "Настройки"; "appearance" -> "Оформление"; "correction" -> "Корректор и промпты"; "models" -> "Диктовка и модели"; "format" -> "Форматирование"; "history" -> "История версий"; "suggestions" -> "Замечания"; "export" -> "Экспорт"; "audio" -> "Исходное аудио"; "licenses" -> "Компоненты и лицензии"; "diagnostics" -> "Диагностика"; else -> "" }
+private fun panelTitle(value: String) = when (value) { "settings" -> "Настройки"; "appearance" -> "Оформление"; "correction" -> "Корректор и промпты"; "models" -> "Диктовка и модели"; "format" -> "Форматирование"; "history" -> "История версий"; "suggestions" -> "Замечания"; "export" -> "Экспорт статьи"; "audio" -> "Исходное аудио"; "licenses" -> "Компоненты и лицензии"; "diagnostics" -> "Диагностика"; else -> "" }
 private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(value))
 
 @Composable private fun CorrectionSettingsPanel(vm: AuthorViewModel) {
