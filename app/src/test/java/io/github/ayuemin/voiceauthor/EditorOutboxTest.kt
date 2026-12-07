@@ -108,7 +108,9 @@ class EditorOutboxTest {
             dictation = dictation.enqueue("d-$i", "doc", null, 0, "фраза $i", OutboxKind.DICTATION)!!
         }
         assertEquals(101, dictation.operations.size)
-        assertNull(dictation.markSending("d-0").next("doc"))
+        assertEquals("op-1", dictation.next("doc")!!.id)
+        assertNull(dictation.markSending("op-1").next("doc"))
+        assertEquals(OutboxState.QUEUED, dictation.operations.last { it.id == "d-99" }.state)
     }
 
     @Test fun discardDropsOperationWithoutApplying() {

@@ -109,7 +109,8 @@ class RebuildCoordinatorTest {
             val coordinator = RebuildCoordinator(hooks, transport, io = pool.asCoroutineDispatcher())
             expectPreview(coordinator.prepare())
             assertEquals(listOf(Thread.currentThread().name), hooks.threads)
-            assertEquals(listOf("rebuild-io"), transport.threads)
+            // Coroutine debug mode may decorate a worker thread name with " @coroutine#N".
+            assertEquals(listOf("rebuild-io"), transport.threads.map { it.substringBefore(" @") })
             assertNotEquals(Thread.currentThread().name, transport.threads.single())
         } finally { pool.shutdownNow() }
     }

@@ -32,7 +32,9 @@ class SemanticEditorClientTest {
     private fun echo(server: MockWebServer, usage: JSONObject? = null, craft: (JSONObject) -> JSONObject) {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
-                val user = JSONObject(JSONObject(request.body.readUtf8()).getJSONArray("messages").getJSONObject(1).getString("content"))
+                // Clone the recorded body: reading it here would empty the buffer that
+                // `takeRequest()` later exposes to the assertions.
+                val user = JSONObject(JSONObject(request.body.clone().readUtf8()).getJSONArray("messages").getJSONObject(1).getString("content"))
                 val answer = JSONObject()
                     .put("schemaVersion", 1)
                     .put("requestId", user.getString("requestId"))

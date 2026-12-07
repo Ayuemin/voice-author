@@ -212,14 +212,16 @@ class NotebookRebuildStoreTest {
             assertEquals(json.toString(), file.readText())
 
             val foreignQuestion = JSONObject(NotebookStore.encode(Notebook("questions", "Документ"))).apply {
-                put("rebuildAttempts", org.json.JSONArray().put(
-                    JSONObject(RebuildJson.encode(
-                        RebuildAttempt(
-                            id = "attempt-1", notebookId = "questions", baselineRevision = 4,
-                            original = original, questions = listOf(question("q-1", "attempt-2")),
-                        )
-                    ))
+                // Start from an attempt that can be encoded, then break the question ownership in
+                // the JSON so the loader — not the encoder — is what rejects it.
+                val owned = JSONObject(RebuildJson.encode(
+                    RebuildAttempt(
+                        id = "attempt-1", notebookId = "questions", baselineRevision = 4,
+                        original = original, questions = listOf(question("q-1", "attempt-1")),
+                    )
                 ))
+                owned.getJSONArray("questions").getJSONObject(0).put("attemptId", "attempt-2")
+                put("rebuildAttempts", org.json.JSONArray().put(owned))
             }
             val questionFile = File(root, "questions.json")
             questionFile.writeText(foreignQuestion.toString())

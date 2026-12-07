@@ -249,7 +249,7 @@ class EditorOutboxStoreTest {
             book.document.appendSpeech("event-applied", pending.text)
             // ...and removes the operation in the same in-memory snapshot.
             book.resolveOutbox(pending.id)
-            assertNull(book.nextOutboxOperation("atomic", fingerprint))
+            assertEquals("op-2", book.nextOutboxOperation("atomic", fingerprint)?.id)
             store.save(book)
             val loaded = store.load("atomic")
             assertTrue(loaded.document.text.contains("Первая фраза"))
