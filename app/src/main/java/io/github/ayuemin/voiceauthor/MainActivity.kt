@@ -354,8 +354,8 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
  */
 internal fun CommandDraft?.explicitTarget(documentId: String, revision: Long, text: String): EditorTarget? {
     val draft = this ?: return null
-    val start = draft.selectionStart ?: return null
-    val end = draft.selectionEnd ?: start
+    val start = draft.start ?: return null
+    val end = draft.end ?: start
     val target = UserCaretTarget(documentId, revision, start, end)
     if (!target.isWithin(text.length) || start == end) return null
     return EditorTarget(start, end, text.substring(start, end))
