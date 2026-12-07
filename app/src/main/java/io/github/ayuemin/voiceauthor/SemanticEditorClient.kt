@@ -236,16 +236,18 @@ class SemanticEditorClient(
                 .put("article", request.articleText)
                 .put("target", JSONObject().put("start", request.target.start).put("end", request.target.end).put("text", request.target.text))
                 .put("command", request.command)
-        } { json, id ->
-            fields(json, setOf("schemaVersion", "requestId", "baseRevision", "replacement", "reason"))
-            val replacement = json.getString("replacement")
-            val reason = json.getString("reason")
-            require(replacement.isNotBlank()) { "Пустая замена" }
-            require(replacement.length <= request.target.text.length * 3 + 64) { "Неверный размер замены" }
-            require(reason.length <= 1000) { "Слишком длинная причина" }
-            require(preservesNumbers(request.target.text, replacement)) { "Правка меняет числа" }
-            VoiceEditResult(id, request.baseRevision, replacement, reason, ProviderUsage())
-        }
+            },
+            finish = { json, id ->
+                fields(json, setOf("schemaVersion", "requestId", "baseRevision", "replacement", "reason"))
+                val replacement = json.getString("replacement")
+                val reason = json.getString("reason")
+                require(replacement.isNotBlank()) { "Пустая замена" }
+                require(replacement.length <= request.target.text.length * 3 + 64) { "Неверный размер замены" }
+                require(reason.length <= 1000) { "Слишком длинная причина" }
+                require(preservesNumbers(request.target.text, replacement)) { "Правка меняет числа" }
+                VoiceEditResult(id, request.baseRevision, replacement, reason, ProviderUsage())
+            },
+        ) {
         return check.copy(usage = usage)
     }
 
@@ -259,14 +261,16 @@ class SemanticEditorClient(
             JSONObject()
                 .put("article", request.articleText)
                 .put("fragment", request.fragment)
-        } { json, id ->
-            fields(json, setOf("schemaVersion", "requestId", "baseRevision", "text"))
-            val text = json.getString("text")
-            require(text.isNotBlank()) { "Пустой результат очистки" }
-            require(text.length <= request.fragment.length * 2 + 64) { "Неверный размер очистки" }
-            require(preservesNumbers(request.fragment, text)) { "Очистка меняет числа" }
-            CleanupResult(id, request.baseRevision, text, ProviderUsage())
-        }
+            },
+            finish = { json, id ->
+                fields(json, setOf("schemaVersion", "requestId", "baseRevision", "text"))
+                val text = json.getString("text")
+                require(text.isNotBlank()) { "Пустой результат очистки" }
+                require(text.length <= request.fragment.length * 2 + 64) { "Неверный размер очистки" }
+                require(preservesNumbers(request.fragment, text)) { "Очистка меняет числа" }
+                CleanupResult(id, request.baseRevision, text, ProviderUsage())
+            },
+        ) {
         return check.copy(usage = usage)
     }
 
@@ -281,27 +285,29 @@ class SemanticEditorClient(
                 .put("article", request.articleText)
                 .put("previousVariant", request.previousVariant ?: JSONObject.NULL)
                 .put("clarification", request.clarification ?: JSONObject.NULL)
-        } { json, id ->
-            fields(json, setOf("schemaVersion", "requestId", "baseRevision", "text", "questions"))
-            val candidate = json.getString("text")
-            require(candidate.isNotBlank()) { "Пустая пересборка" }
-            require(candidate.length <= request.articleText.length * 2 + 4096) { "Неверный размер пересборки" }
-            require(preservesNumbers(request.articleText, candidate)) { "Пересборка меняет числа" }
-            val raw = json.getJSONArray("questions")
-            require(raw.length() <= 20) { "Слишком много вопросов" }
-            val seen = mutableSetOf<String>()
-            val questions = ArrayList<EditorQuestionDraft>(raw.length())
-            for (i in 0 until raw.length()) {
-                val item = raw.getJSONObject(i)
-                fields(item, setOf("text", "entity"))
-                val text = item.getString("text")
-                val entity = if (item.isNull("entity")) null else item.getString("entity")
-                require(text.isNotBlank() && text.length <= 1000) { "Неверный вопрос" }
-                require(entity == null || (entity.isNotBlank() && entity.length <= 200)) { "Неверная сущность вопроса" }
-                if (seen.add(text.trim().lowercase())) questions += EditorQuestionDraft(text, entity)
-            }
-            RebuildResult(id, request.baseRevision, candidate, questions, ProviderUsage())
-        }
+            },
+            finish = { json, id ->
+                fields(json, setOf("schemaVersion", "requestId", "baseRevision", "text", "questions"))
+                val candidate = json.getString("text")
+                require(candidate.isNotBlank()) { "Пустая пересборка" }
+                require(candidate.length <= request.articleText.length * 2 + 4096) { "Неверный размер пересборки" }
+                require(preservesNumbers(request.articleText, candidate)) { "Пересборка меняет числа" }
+                val raw = json.getJSONArray("questions")
+                require(raw.length() <= 20) { "Слишком много вопросов" }
+                val seen = mutableSetOf<String>()
+                val questions = ArrayList<EditorQuestionDraft>(raw.length())
+                for (i in 0 until raw.length()) {
+                    val item = raw.getJSONObject(i)
+                    fields(item, setOf("text", "entity"))
+                    val text = item.getString("text")
+                    val entity = if (item.isNull("entity")) null else item.getString("entity")
+                    require(text.isNotBlank() && text.length <= 1000) { "Неверный вопрос" }
+                    require(entity == null || (entity.isNotBlank() && entity.length <= 200)) { "Неверная сущность вопроса" }
+                    if (seen.add(text.trim().lowercase())) questions += EditorQuestionDraft(text, entity)
+                }
+                RebuildResult(id, request.baseRevision, candidate, questions, ProviderUsage())
+            },
+        ) {
         return check.copy(usage = usage)
     }
 
@@ -316,21 +322,23 @@ class SemanticEditorClient(
                 .put("article", request.articleText)
                 .put("question", request.question)
                 .put("anchor", request.anchor?.let { JSONObject().put("quote", it.quote).put("entity", it.entity ?: JSONObject.NULL) } ?: JSONObject.NULL)
-        } { json, id ->
-            fields(json, setOf("schemaVersion", "requestId", "baseRevision", "answer", "quotes"))
-            val answer = json.getString("answer")
-            require(answer.isNotBlank() && answer.length <= 4000) { "Неверный ответ" }
-            val raw = json.getJSONArray("quotes")
-            require(raw.length() <= 10) { "Слишком много цитат" }
-            val quotes = ArrayList<String>(raw.length())
-            for (i in 0 until raw.length()) {
-                val quote = raw.getString(i)
-                require(quote.isNotBlank() && quote.length <= 2000) { "Неверная цитата" }
-                require(request.articleText.contains(quote)) { "Цитата отсутствует в статье" }
-                quotes += quote
-            }
-            QuestionAnswer(id, request.baseRevision, answer, quotes, ProviderUsage())
-        }
+            },
+            finish = { json, id ->
+                fields(json, setOf("schemaVersion", "requestId", "baseRevision", "answer", "quotes"))
+                val answer = json.getString("answer")
+                require(answer.isNotBlank() && answer.length <= 4000) { "Неверный ответ" }
+                val raw = json.getJSONArray("quotes")
+                require(raw.length() <= 10) { "Слишком много цитат" }
+                val quotes = ArrayList<String>(raw.length())
+                for (i in 0 until raw.length()) {
+                    val quote = raw.getString(i)
+                    require(quote.isNotBlank() && quote.length <= 2000) { "Неверная цитата" }
+                    require(request.articleText.contains(quote)) { "Цитата отсутствует в статье" }
+                    quotes += quote
+                }
+                QuestionAnswer(id, request.baseRevision, answer, quotes, ProviderUsage())
+            },
+        ) {
         return check.copy(usage = usage)
     }
 
