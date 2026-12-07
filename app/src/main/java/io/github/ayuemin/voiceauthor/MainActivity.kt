@@ -168,7 +168,9 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                 }
                 HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = .3f))
                 if (vm.error.isNotBlank()) Notice(vm)
-                PageBackdrop(vm.preferences.activeArtwork(), Modifier.weight(1f).fillMaxWidth()) {
+                // Page work area: the only place a rightward swipe may open the library drawer,
+                // in both editing and reading mode. The header and toolbar stay outside it.
+                PageBackdrop(vm.preferences.activeArtwork(), Modifier.weight(1f).fillMaxWidth().libraryDrawerPage(drawer).testTag("page-region")) {
                     key(vm.current?.id) {
                         if (vm.reading) Reader(vm, Modifier.fillMaxSize()) else MechanismEditor(vm, editor, Modifier.fillMaxSize())
                     }

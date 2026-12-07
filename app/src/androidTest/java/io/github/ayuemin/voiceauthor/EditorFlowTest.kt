@@ -31,9 +31,9 @@ class EditorFlowTest {
         compose.onNodeWithTag("document-row-0").assertExists()
         compose.onNodeWithTag("document-row-0").performClick()
         compose.onNodeWithTag("library-drawer-sheet").assertDoesNotExist()
-        val edgePx = 16f * compose.activity.resources.displayMetrics.density
-        compose.onNodeWithTag("writing-workspace").performTouchInput {
-            swipe(Offset(edgePx, center.y), Offset(width * 0.75f, center.y), durationMillis = 450)
+        // The page work area, not the whole workspace, starts an opening swipe.
+        compose.onNodeWithTag("page-region").performTouchInput {
+            swipe(Offset(width * 0.10f, center.y), Offset(width * 0.90f, center.y), durationMillis = 450)
         }
         compose.onNodeWithTag("library-drawer-sheet").assertIsDisplayed()
         compose.onNodeWithContentDescription("К документу").performClick()
@@ -65,6 +65,59 @@ class EditorFlowTest {
         compose.onNodeWithText("Очистить").assertIsEnabled()
         compose.onNodeWithText("Очистить").performClick()
         compose.onNodeWithText("Очистить журнал диагностики?").assertIsDisplayed()
+    }
+
+    /**
+     * Opens the drawer with a rightward swipe that starts at 10%, 50% and 75% of the text
+     * region width, in editing and in reading mode. Vertical movement and long-press
+     * selection must not be claimed by the drawer.
+     */
+    @Test fun libraryDrawerOpensFromAnywhereInTextRegion() {
+        compose.waitUntil(10000) { !compose.activity.author.loading }
+        compose.onNodeWithTag("new-document").performClick()
+        compose.onNodeWithTag("editor").assertExists()
+        // Non-empty content makes the vertical scroll and the long-press selection meaningful.
+        compose.onNodeWithTag("editor").performTextInput("Строка для проверки жестов. Вторая строка для прокрутки.")
+
+        // A fast swipe so the fling threshold still opens the drawer from 75%, where only
+        // a quarter of the region width is left to travel.
+        listOf(0.10f, 0.50f, 0.75f).forEach { fraction ->
+            compose.onNodeWithTag("page-region").performTouchInput {
+                swipe(
+                    Offset(width * fraction, center.y),
+                    Offset(width * 0.95f, center.y),
+                    durationMillis = 100,
+                )
+            }
+            compose.onNodeWithTag("library-drawer-sheet").assertIsDisplayed()
+            compose.onNodeWithContentDescription("К документу").performClick()
+            compose.waitUntil(5000) {
+                compose.onAllNodesWithTag("library-drawer-sheet").fetchSemanticsNodes().isEmpty()
+            }
+        }
+
+        // A vertical drag scrolls the editor instead of opening the drawer.
+        compose.onNodeWithTag("page-region").performTouchInput {
+            swipe(Offset(center.x, height * 0.75f), Offset(center.x, height * 0.25f), durationMillis = 300)
+        }
+        compose.onNodeWithTag("library-drawer-sheet").assertDoesNotExist()
+
+        // Long press belongs to text selection, not to the drawer gesture.
+        compose.onNodeWithTag("page-region").performTouchInput { longClick(center) }
+        compose.onNodeWithTag("library-drawer-sheet").assertDoesNotExist()
+        // Clear the selection/cursor state before switching modes so no floating toolbar sits
+        // over the header buttons on the next step.
+        compose.onNodeWithTag("page-region").performTouchInput { click(Offset(center.x, height * 0.2f)) }
+
+        // Reading mode uses the same page work area. Start in the page margin: the selectable
+        // TextView legitimately owns gestures over the text itself (selection/copy), so the
+        // drawer must not fight it there.
+        compose.onNodeWithContentDescription("Чтение").performClick()
+        compose.onNodeWithTag("reading").assertExists()
+        compose.onNodeWithTag("page-region").performTouchInput {
+            swipe(Offset(8f, center.y), Offset(width * 0.95f, center.y), durationMillis = 100)
+        }
+        compose.onNodeWithTag("library-drawer-sheet").assertIsDisplayed()
     }
 
     @Test fun settingsAreGroupedAndPageDesignHasLiveControls() {
