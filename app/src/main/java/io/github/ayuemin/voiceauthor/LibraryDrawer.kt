@@ -8,6 +8,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -26,6 +27,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,6 +40,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -187,10 +190,9 @@ fun rememberLibraryDrawerState(initiallyOpen: Boolean = false): LibraryDrawerSta
  *  - The drawer installs its own [BackHandler] while open. It is composed after
  *    [content], so it wins over a host BackHandler; do not keep another sheet open
  *    at the same time.
- *  - With gesture navigation Android may claim a swipe that starts on the absolute
- *    screen edge (system back keeps working). The in-app edge zone is only 24dp and
- *    never consumes taps or vertical movement, so text editing, cursor movement and
- *    scrolling are unaffected. Provide the header button as the fallback.
+ *  - Reserve a small middle section of the left edge for the app; the rest still
+ *    belongs to Android's Back gesture. The 24dp in-app strip does not consume
+ *    taps or vertical movement. Provide the header button as a fallback.
  *  - Layout assumes LTR (sheet on the left).
  */
 @Composable
@@ -207,6 +209,7 @@ fun LibraryDrawer(
 ) {
     val density = LocalDensity.current
     val edgePx = with(density) { edgeSwipeWidth.toPx() }
+    val gestureHeightPx = with(density) { 160.dp.toPx() }
     val scope = rememberCoroutineScope()
     val sheetFocus = remember { FocusRequester() }
 
@@ -238,6 +241,11 @@ fun LibraryDrawer(
         Box(
             Modifier
                 .fillMaxSize()
+                .then(if (gesturesEnabled) Modifier.systemGestureExclusion { coords ->
+                    val height = gestureHeightPx.coerceAtMost(coords.size.height.toFloat())
+                    val top = (coords.size.height - height) / 2f
+                    Rect(0f, top, edgePx.coerceAtMost(coords.size.width.toFloat()), top + height)
+                } else Modifier)
                 // Initial pass: the edge strip is claimed before the text field sees the
                 // gesture, so a right swipe that starts within 24dp opens the drawer even
                 // over the editor. Nothing is consumed until the drag is definitely
@@ -387,7 +395,7 @@ private suspend fun PointerInputScope.detectHorizontalDrag(
         if (!enabled() || !canStart(down.position)) return@awaitEachGesture
 
         val tracker = VelocityTracker()
-        tracker.addPointerInputChange(down)
+        tracker.addPosition(down.uptimeMillis, down.position)
         val slop = viewConfiguration.touchSlop
         var totalX = 0f
         var totalY = 0f
@@ -400,7 +408,7 @@ private suspend fun PointerInputScope.detectHorizontalDrag(
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
 
                 if (!change.pressed) {
-                    tracker.addPointerInputChange(change)
+                    tracker.addPosition(change.uptimeMillis, change.position)
                     finished = true
                     if (started) onEnd(tracker.calculateVelocity().x)
                     break
@@ -411,7 +419,7 @@ private suspend fun PointerInputScope.detectHorizontalDrag(
                     if (started) onEnd(tracker.calculateVelocity().x)
                     break
                 }
-                tracker.addPointerInputChange(change)
+                tracker.addPosition(change.uptimeMillis, change.position)
 
                 val dx = change.positionChange().x
                 val dy = change.positionChange().y

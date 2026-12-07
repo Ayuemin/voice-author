@@ -51,4 +51,16 @@ class EditorFlowTest {
         compose.onNodeWithText("Очистить").performClick()
         compose.onNodeWithText("Очистить журнал диагностики?").assertIsDisplayed()
     }
+
+    @Test fun settingsAreGroupedAndPageDesignHasLiveControls() {
+        compose.waitUntil(10000) { !compose.activity.author.loading }
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        compose.onNodeWithText("Оформление").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Предпросмотр").assertIsDisplayed()
+        compose.onNodeWithText("Старая бумага").performScrollTo().performClick().assertIsSelected()
+        compose.onNodeWithText("Сохранить оформление").performScrollTo().performClick()
+        compose.runOnIdle { org.junit.Assert.assertEquals(PageStyle.Paper, compose.activity.author.preferences.pageArtwork.style) }
+        compose.onNodeWithText("Корректор и промпты").performScrollTo().performClick()
+        compose.onNodeWithText("Промпт замечаний").performScrollTo().assertIsDisplayed()
+    }
 }
