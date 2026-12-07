@@ -21,6 +21,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.focus.onFocusChanged
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
@@ -38,10 +39,82 @@ import java.util.Locale
 
 internal const val IDLE_DISMISS_MS = 10_000L
 
+/**
+ * One explicit caret/selection destination chosen by the user via a tap, a drag selection or a
+ * keyboard movement. It carries the document revision it was observed in so a target taken from a
+ * stale presentation buffer is never applied to a different document.
+ */
+data class UserCaretTarget(val documentId: String, val revision: Long, val start: Int, val end: Int) {
+    val collapsed: Boolean get() = start == end
+    val range: TextRange get() = TextRange(start, end)
+
+    /** Inclusive bounds must be valid for a document text of [length] code units. */
+    fun isWithin(length: Int): Boolean = start in 0..length && end in start..length
+
+    /** True when this target was observed in the current document revision. */
+    fun belongsTo(documentId: String, revision: Long): Boolean =
+        this.documentId == documentId && this.revision == revision
+}
+
 class EditorActions {
     var selection = TextRange.Zero
     var wrap: (String, String) -> Unit = { _, _ -> }
     var prefix: (String) -> Unit = {}
+
+    /** The text currently presented by the editor, used to validate captures lazily. */
+    var currentText: () -> String = { "" }
+    var currentDocumentId: () -> String = { "" }
+    var currentRevision: () -> Long = { 0L }
+    /**
+     * Restores the explicit default append intent: dictation goes to the end of the document.
+     * Unlike a caret target this intent is persistent until the user picks another destination.
+     */
+    var appendIntent: () -> Unit = {}
+    /** Programmatic reveal of the latest line; it must not create or clear a capture target. */
+    var scrollToLatest: () -> Unit = {}
+
+    private var pending: UserCaretTarget? = null
+    /** Read in composition: an explicit destination may sit while the view still follows the end. */
+    var hasUserTarget: Boolean by mutableStateOf(false)
+        private set
+
+    /**
+     * Records an explicit user destination (tap, drag selection, arrow-key or IME caret move).
+     * App sync, reveal animation and reset call [clear] instead. The range is validated lazily by
+     * [takeCaptureTarget], because the canonical text may still be growing when it is recorded.
+     */
+    fun recordUserTarget(target: UserCaretTarget) {
+        pending = target
+        hasUserTarget = true
+    }
+
+    /** Returns and clears the pending target (one-shot). */
+    fun consumeUserTarget(): UserCaretTarget? = pending.also { clear() }
+
+    /** Returns the pending target without clearing it. */
+    fun peekUserTarget(): UserCaretTarget? = pending
+
+    fun clear() { pending = null; hasUserTarget = false }
+
+    /**
+     * Resolves a target for capture start. Returns `null` when the user never chose an explicit
+     * destination or when the recorded target no longer belongs to the current document; callers
+     * then dictate at the document end. The target is consumed on every call, so a stale one can
+     * never be reused by a later capture.
+     *
+     * [requireSameRevision] rejects a target recorded before the canonical text advanced, which is
+     * what a stale buffer looked like when the reveal animation or a deferred sync was still in
+     * flight. A range is always re-checked against the live canonical length, because the editor
+     * buffer may lag behind canonical text. Pass `false` only if a caller deliberately wants to
+     * carry a caret across later appends; the safe default is a fall back to the document end.
+     */
+    fun takeCaptureTarget(requireSameRevision: Boolean = true): UserCaretTarget? {
+        val target = pending ?: return null
+        clear()
+        val sameDocument = target.documentId == currentDocumentId()
+        val sameRevision = !requireSameRevision || target.revision == currentRevision()
+        return if (sameDocument && sameRevision && target.isWithin(currentText().length)) target else null
+    }
 }
 
 data class StrikeSample(val offset: Int, val end: Int, val reveal: Int, val targetX: Float, val targetY: Float, val headX: Float, val headY: Float, val frame: Long, val visibleAtContact: Boolean, val railInRoot: Float?)
@@ -70,6 +143,7 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
     var observed by remember { mutableStateOf(canonical) }
     var follow by remember { mutableStateOf(true) }
     val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
     var editorCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val ink = LocalPageInk.current
     val accent = MaterialTheme.colorScheme.primary
@@ -91,7 +165,9 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
     val textStyle = TextStyle(color = ink, fontSize = p.fontSize.sp, lineHeight = (p.fontSize * p.lineHeight).sp,
         fontFamily = PageFonts.pageFont(p.font))
 
-    fun update(next: TextFieldValue, fast: Boolean = false) {
+    // Presentation-only changes (reveal animation, follow reset, canonical sync) must not create
+    // an explicit capture target; only update() paths that originate from user input do.
+    fun update(next: TextFieldValue, fast: Boolean = false, userTarget: Boolean = false) {
         val old = field
         if (next.text != old.text) {
             if (fast || !next.text.startsWith(old.text) || next.text.length - old.text.length > 80 || next.composition != null) {
@@ -101,10 +177,29 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
         }
         field = next
         actions.selection = next.selection
+        if (userTarget && next.composition == null) {
+            actions.recordUserTarget(UserCaretTarget(actions.currentDocumentId(), actions.currentRevision(), next.selection.start, next.selection.end))
+        } else if (next.text != old.text) {
+            // A programmatic edit (formatting wrap/prefix) invalidates the offsets of a stale target.
+            actions.clear()
+        }
         // Dictation updates `field` directly, so they do not postpone idle dismissal.
         if (next != old) inputGeneration++
     }
     actions.selection = field.selection
+    // Validate against the canonical document, not the possibly lagging presentation buffer.
+    actions.currentText = { canonical }
+    actions.currentDocumentId = { vm.current?.id.orEmpty() }
+    actions.currentRevision = { vm.current?.revision ?: 0L }
+    actions.appendIntent = {
+        actions.clear()
+        follow = true
+        scope.launch { scroll.scrollTo(0) }
+        field = field.copy(selection = TextRange(field.text.length))
+        actions.selection = field.selection
+    }
+    // Host helper: reveal the latest line without changing capture intent or the caret.
+    actions.scrollToLatest = { scope.launch { scroll.scrollTo(0) } }
     actions.wrap = { before, after ->
         val a = field.selection.min; val b = field.selection.max
         val value = field.text.replaceRange(a, b, before + field.text.substring(a, b) + after)
@@ -117,13 +212,18 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
     }
     LaunchedEffect(vm.editorReset) {
         // Canonical text changed under a stale editor buffer: drop it instead of overwriting the document.
+        // This is app sync, so no explicit user target is recorded.
         field = TextFieldValue(canonical, TextRange(canonical.length))
         actions.selection = field.selection
+        actions.clear()
         revealed = canonical.length; targetStart = -1; animating = false; contact = false
     }
     LaunchedEffect(canonical) {
         if (field.text != canonical && field.composition == null) {
             val atEnd = field.selection.collapsed && field.selection.end == field.text.length
+            // Syncing the canonical document repositions the caret programmatically; this must not
+            // masquerade as an explicit user destination. A pending user target is kept: it is
+            // re-validated against the live canonical length at capture start.
             field = TextFieldValue(canonical, if (atEnd && follow) TextRange(canonical.length) else TextRange(field.selection.start.coerceIn(0, canonical.length), field.selection.end.coerceIn(0, canonical.length)))
             actions.selection = field.selection
         }
@@ -202,7 +302,7 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
                 }
             ) {
             BasicTextField(
-                value = field, onValueChange = { update(it) }, textStyle = textStyle,
+                value = field, onValueChange = { update(it, userTarget = true) }, textStyle = textStyle,
                 cursorBrush = SolidColor(if (animating) Color.Transparent else accent),
                 visualTransformation = transformation,
                 onTextLayout = { textLayout = it },
@@ -265,6 +365,6 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
                     modifier = Modifier.align(Alignment.TopCenter).background(MaterialTheme.colorScheme.background).padding(6.dp))
             }
         }
-        if (!follow) TextButton(onClick = { follow = true; field = field.copy(selection = TextRange(field.text.length)) }, modifier = Modifier.fillMaxWidth()) { Text("↓ К текущей строке") }
+        if (!follow || actions.hasUserTarget) TextButton(onClick = { actions.appendIntent() }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = "↓ В конец: диктовать в конец документа" }) { Text("↓ В конец") }
     }
 }

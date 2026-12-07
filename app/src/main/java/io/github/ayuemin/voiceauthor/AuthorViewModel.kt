@@ -18,6 +18,12 @@ import java.io.InputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
+/** A completed spoken command: published once, only after an explicit stop. Never auto-applied. */
+data class CommandDraft(val text: String, val start: Int?, val end: Int?)
+
+/** Stable speech kept recoverably outside the document when its target went stale. */
+data class RetainedSpeech(val eventId: String, val text: String, val audio: String?)
+
 private object AppDiagnostics {
     private val writer = Executors.newSingleThreadExecutor { task ->
         Thread(task, "voice-author-diagnostics").apply { isDaemon = true }
@@ -106,6 +112,25 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
     val text: String get() { tick; return current?.document?.text.orEmpty() }
     val isRecording: Boolean get() = capture != SpeechState.STOPPED
     private var captureBook: Notebook? = null
+
+    /** Single source of truth for capture mode/transition; engines are only started by its effects. */
+    private val captureFlow = VoiceCaptureFlow()
+    /** Snapshot of [captureFlow] for Compose recomposition. */
+    var captureFlowState by mutableStateOf(VoiceCaptureMachine.initial()); private set
+    val captureMode: CaptureMode? get() { captureFlowState; return captureFlow.activeMode }
+    val captureTransitioning: Boolean get() { captureFlowState; return captureFlow.state is CaptureState.Stopping }
+    /** One aggregated spoken command, published at STOPPED after an explicit stop. */
+    var pendingCommand by mutableStateOf<CommandDraft?>(null); private set
+    fun consumePendingCommand(): CommandDraft? = pendingCommand.also { pendingCommand = null }
+    /** Stable speech whose insertion target went stale; never merged silently into user text. */
+    var retainedSpeech by mutableStateOf<List<RetainedSpeech>>(emptyList()); private set
+    private var dictationTarget: SpeechTarget? = null
+    private var pendingSelection: Pair<Int, Int>? = null
+    private var commandSessionId: String? = null
+    private var commandSelection: Pair<Int, Int>? = null
+    private val commandText = StringBuilder()
+    private var commandCompletionRequested = false
+    private var fallbackEventSequence = 0
     private var closing = false
     private var debounce: Job? = null
     private var manualCheckpoint: Job? = null
@@ -128,9 +153,8 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
     }.also { it.invokeOnCompletion { writerScope.cancel() } }
-    val speech = SpeechController(app, { partial = it }, { id, value, audio ->
-        partial = ""
-        captureBook?.let { commitSpeech(it, id, value, audio) }
+    val speech = SpeechController(app, { partial = it }, { _, _, _ ->
+        // Stable speech is applied only through the correlated session update below.
     }, { state ->
         capture = state
         if (state == SpeechState.RECORDING) recordingStarted = System.currentTimeMillis()
@@ -140,8 +164,12 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
             captureBook = null
             if (closing) writes.close()
         }
-    }, { error = it }, onLineBreak = { count -> captureBook?.let { appendLineBreaks(it, count) } },
-        onDiagnostic = { diagnostics.record(it) })
+    }, { error = it }, onLineBreak = { count ->
+        // Only article dictation may add line breaks; a spoken command never edits the article.
+        if (captureMode != CaptureMode.COMMAND) captureBook?.let { appendLineBreaks(it, count) }
+    },
+        onDiagnostic = { diagnostics.record(it) },
+        onSessionUpdate = { update -> onSpeechSession(update) })
 
     init {
         viewModelScope.launch {
@@ -228,7 +256,7 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         changed(book, immediate = true)
     }
     fun insertLineBreak(paragraph: Boolean = false) {
-        if (reading || capture == SpeechState.LOADING) return
+        if (reading || capture == SpeechState.LOADING || captureMode == CaptureMode.COMMAND) return
         val book = current ?: return
         val count = if (paragraph) 2 else 1
         if (!speech.requestLineBreak(count)) appendLineBreaks(book, count)
@@ -242,33 +270,230 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         changed(book, immediate = true)
     }
 
+    /**
+     * Legacy entry point kept for existing callers/tests: starts article dictation at the current
+     * end of the document. New UI code should call [tapCapture] so the selected range is honoured.
+     */
     fun startCapture() {
+        if (isRecording || captureFlow.state != CaptureState.Paused) return
+        tapCapture(CaptureMode.DICTATION)
+    }
+
+    /**
+     * The only UI-facing capture entry point. [selectionStart]/[selectionEnd] are the user-selected
+     * range in [text]; omit both to dictate at the end. Tapping the active mode stops it; tapping
+     * the other mode stops the current session and starts the other one after STOPPED.
+     */
+    fun tapCapture(mode: CaptureMode, selectionStart: Int? = null, selectionEnd: Int? = null) {
         val book = current ?: return
-        if (isRecording) return
+        val active = captureFlow.state
+        if (active is CaptureState.Active && active.mode == CaptureMode.COMMAND) {
+            // Any explicit tap away from a command session completes it; a lifecycle stop does not.
+            commandCompletionRequested = true
+        }
+        // A queued mode starts only after STOPPED; remember its selection for beginEngine.
+        val willStart = active == CaptureState.Paused ||
+            (active is CaptureState.Stopping && active.queued == null && active.mode != mode)
+        if (willStart && selectionStart != null) {
+            val end = selectionEnd ?: selectionStart
+            if (selectionStart !in 0..book.document.text.length || end !in selectionStart..book.document.text.length) {
+                error = "Выделение вне документа"; return
+            }
+            pendingSelection = selectionStart to end
+        }
+        handleCaptureEffects(captureFlow.tap(mode))
+    }
+
+    private fun handleCaptureEffects(effects: List<CaptureEffect>) {
+        for (effect in effects) when (effect) {
+            is CaptureEffect.StartSession -> beginEngine(effect.mode, effect.sessionId)
+            is CaptureEffect.RequestStop -> speech.stop()
+            // Dictation chunks always arrive correlated; this path is only a fallback.
+            is CaptureEffect.AppendDictation -> appendStableSpeech(effect.sessionId, effect.text, null, null)
+            is CaptureEffect.ApplyCommand -> {
+                if (commandText.isNotEmpty()) commandText.append(' ')
+                commandText.append(effect.text.trim())
+            }
+            is CaptureEffect.RejectCommand -> error = "Команда пустая: произнеси её ещё раз или заверши"
+        }
+        captureFlowState = captureFlow.state
+    }
+
+    private fun beginEngine(mode: CaptureMode, sessionId: String) {
+        val book = current ?: run { finishSyntheticSession(sessionId); return }
         val p = preferences
         captureBook = book
+        val selection = pendingSelection
+        pendingSelection = null
+        when (mode) {
+            CaptureMode.DICTATION -> {
+                dictationTarget = try {
+                    book.document.captureSpeechTarget(selection?.first ?: book.document.text.length, selection?.second ?: book.document.text.length)
+                } catch (_: IllegalArgumentException) {
+                    error = "Не удалось выбрать место диктовки: выделение устарело"; finishSyntheticSession(sessionId); return
+                }
+            }
+            CaptureMode.COMMAND -> {
+                commandSessionId = sessionId
+                commandSelection = selection
+                commandText.setLength(0)
+                commandCompletionRequested = false
+            }
+        }
         when {
             p.profile == "gigaam-v3" -> {
-                if (!gigaAmReady) { captureBook = null; error = "Сначала загрузи GigaAM v3"; panel = "models"; return }
-                speech.startGigaAm(gigaAm.directory, p.saveAudio)
+                if (!gigaAmReady) { error = "Сначала загрузи GigaAM v3"; panel = "models"; finishSyntheticSession(sessionId); return }
+                speech.startGigaAm(gigaAm.directory, p.saveAudio, sessionId)
             }
             p.profile.startsWith("vosk-") -> {
                 val model = installed.find { it.id == p.modelId }
-                if (model == null) { captureBook = null; error = "Выбери и установи локальную модель"; panel = "models"; return }
-                speech.startLocal(model.directory, p.profile == "vosk-words", p.saveAudio)
+                if (model == null) { error = "Выбери и установи локальную модель"; panel = "models"; finishSyntheticSession(sessionId); return }
+                speech.startLocal(model.directory, p.profile == "vosk-words", p.saveAudio, sessionId)
             }
-            p.profile == "android-device" -> speech.startSystem(true, language = p.language)
-            p.profile.startsWith("android-system") -> speech.startSystem(false, p.profile.substringAfter(':', "").ifBlank { null }, p.language)
-            else -> { captureBook = null; error = "Сначала явно выбери STT-профиль"; panel = "models" }
+            p.profile == "android-device" -> speech.startSystem(true, language = p.language, requestedSessionId = sessionId)
+            p.profile.startsWith("android-system") -> speech.startSystem(false, p.profile.substringAfter(':', "").ifBlank { null }, p.language, sessionId)
+            else -> { error = "Сначала явно выбери STT-профиль"; panel = "models"; finishSyntheticSession(sessionId) }
         }
     }
+
+    /** Engine never started (bad settings/selection): close the session so the flow is not stuck. */
+    private fun finishSyntheticSession(sessionId: String) {
+        captureBook = null
+        dictationTarget = null
+        handleCaptureEffects(captureFlow.engineStopped(sessionId))
+        captureFlowState = captureFlow.state
+    }
+
+    private fun onSpeechSession(update: SpeechSessionUpdate) {
+        when (update.kind) {
+            SpeechSessionUpdate.Kind.PARTIAL -> partial = update.text.orEmpty()
+            SpeechSessionUpdate.Kind.LINE_BREAK -> Unit // legacy onLineBreak already appends breaks
+            SpeechSessionUpdate.Kind.ERROR -> {
+                // The engine may still deliver a stable tail; STOPPED will close the session.
+            }
+            SpeechSessionUpdate.Kind.FINAL -> {
+                val effects = captureFlow.final(update.sessionId, update.text.orEmpty())
+                for (effect in effects) when (effect) {
+                    is CaptureEffect.AppendDictation -> appendStableSpeech(effect.sessionId, effect.text, update.eventId, update.audio)
+                    is CaptureEffect.ApplyCommand -> {
+                        if (commandText.isNotEmpty()) commandText.append(' ')
+                        commandText.append(effect.text.trim())
+                    }
+                    is CaptureEffect.RejectCommand -> error = "Команда пустая: произнеси её ещё раз или заверши"
+                    else -> Unit
+                }
+                captureFlowState = captureFlow.state
+            }
+            SpeechSessionUpdate.Kind.STATE -> {
+                if (update.state != SpeechState.STOPPED) return
+                if (!isCurrentSession(update.sessionId)) return
+                val wasCommand = update.sessionId == commandSessionId
+                if (wasCommand) {
+                    // One aggregated command, published only when the user explicitly completed it.
+                    if (commandCompletionRequested && commandText.isNotBlank()) {
+                        pendingCommand = CommandDraft(commandText.toString().trim(), commandSelection?.first, commandSelection?.second)
+                    }
+                    commandText.setLength(0)
+                    commandSelection = null
+                } else {
+                    // Dictation destination is per session; a new session captures a fresh target.
+                    dictationTarget = null
+                }
+                commandCompletionRequested = false
+                commandSessionId = null
+                handleCaptureEffects(captureFlow.engineStopped(update.sessionId))
+                captureFlowState = captureFlow.state
+            }
+        }
+    }
+
+    private fun isCurrentSession(sessionId: String): Boolean = when (val state = captureFlow.state) {
+        CaptureState.Paused -> false
+        is CaptureState.Active -> state.sessionId == sessionId
+        is CaptureState.Stopping -> state.sessionId == sessionId
+    }
+
+    /** Applies one stable chunk at the speech target captured at session start. */
+    private fun appendStableSpeech(sessionId: String, value: String, eventId: String?, audio: String?) {
+        if (value.isBlank()) return
+        val book = captureBook ?: current ?: return
+        val id = eventId ?: "$sessionId:${++fallbackEventSequence}"
+        if (id in book.document.events) return
+        val target = dictationTarget ?: runCatching { book.document.captureSpeechTarget(book.document.text.length) }.getOrNull() ?: return
+        val next = try {
+            book.document.insertSpeech(target, id, value)
+        } catch (_: IllegalArgumentException) {
+            // Stale range: keep the words recoverably instead of overwriting user text.
+            retainedSpeech = retainedSpeech + RetainedSpeech(id, value, audio)
+            error = "Место диктовки изменилось: фраза не вставлена, но сохранена отдельно (${retainedSpeech.size})."
+            return
+        }
+        dictationTarget = next
+        if (audio != null) attachAudio(book, next.start, value, audio)
+        undo.clear(); redo.clear()
+        changed(book, immediate = true)
+    }
+
+    /** Attaches saved audio to the segment that now holds the end of the freshly inserted chunk. */
+    private fun attachAudio(book: Notebook, cursor: Int, value: String, audio: String) {
+        var offset = 0
+        for (index in book.document.segments.indices) {
+            val segment = book.document.segments[index]
+            val end = offset + segment.text.length
+            if (cursor in offset..end && segment.text.contains(value)) {
+                book.document.segments[index] = segment.copy(audio = audio)
+                return
+            }
+            offset = end
+        }
+    }
+
+    /** Re-inserts speech that was retained because its original target went stale. */
+    fun retryRetainedSpeech(): Boolean {
+        val book = current ?: return false
+        if (retainedSpeech.isEmpty()) return false
+        val remaining = ArrayList<RetainedSpeech>()
+        for (item in retainedSpeech) {
+            try {
+                val target = book.document.captureSpeechTarget(book.document.text.length)
+                val next = book.document.insertSpeech(target, item.eventId, item.text)
+                if (item.audio != null) attachAudio(book, next.start, item.text, item.audio)
+            } catch (_: IllegalArgumentException) {
+                remaining += item
+            }
+        }
+        retainedSpeech = remaining
+        if (retainedSpeech.isEmpty()) error = "" else error = "Часть фразы всё ещё не вставлена; текст сохранён отдельно"
+        undo.clear(); redo.clear()
+        changed(book, immediate = true)
+        return retainedSpeech.isEmpty()
+    }
+
+    fun discardRetainedSpeech() { retainedSpeech = emptyList() }
     fun microphoneDenied() {
         diagnostics.record(DiagnosticStage.CAPTURE_PREFLIGHT, DiagnosticCode.PERMISSION)
         error = "Микрофон не разрешён. Редактор и документы доступны без него."
     }
-    fun stopCapture() { speech.stop() }
+    fun stopCapture() {
+        val active = captureFlow.state as? CaptureState.Active ?: return
+        if (active.mode == CaptureMode.COMMAND) commandCompletionRequested = true
+        handleCaptureEffects(captureFlow.tap(active.mode))
+    }
+
+    /**
+     * Lifecycle interruption: stops the engine and cancels any queued replacement. Stable chunks
+     * already captured stay in the article; nothing is sent for correction automatically.
+     */
     fun onBackground() {
-        speech.stop(true); stopPlayback(); current?.let { it.checkpoint("Уход с экрана"); saveNow(it) }
+        if (captureFlow.state != CaptureState.Paused) {
+            // Never complete or queue a replacement here: the engine stops gracefully so the
+            // stable article tail is still decoded; anything still queued is cancelled.
+            commandCompletionRequested = false
+            handleCaptureEffects(captureFlow.lifecycleInterrupted())
+        } else {
+            speech.stop(true)
+        }
+        stopPlayback(); current?.let { it.checkpoint("Уход с экрана"); saveNow(it) }
     }
     fun savePreferences(value: AppPreferences, newKey: String? = null) {
         if (isRecording && (value.profile != preferences.profile || value.modelId != preferences.modelId)) { error = "Сменить STT можно только после остановки"; return }
