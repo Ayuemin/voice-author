@@ -294,19 +294,20 @@ class NotebookWriterTest {
             val first = launch(Dispatchers.Default) { writer.submit("doc") { snapshot("doc", "first") } }
             entered.await()
             // Accepted before close, but queued behind the running sink. close() must not drop it.
-            val queued = launch(Dispatchers.Default) {
+            val queued = launch(Dispatchers.Default, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 queuedError = runCatching { writer.submit("doc") { snapshot("doc", "second") } }.exceptionOrNull()
             }
             val barrier = launch(Dispatchers.Default) {
-                writer.flush()
                 writer.close()
                 callsAtClose.set(calls.get())
                 closed.set(true)
             }
-            withTimeout(5_000) { while (runCatching { writer.generation("doc") }.isSuccess) yield() }
-            // close() has raised its flag but may not return while the accepted write is still in flight.
-            assertFalse(closed.get())
-            gate.complete(Unit)
+            try {
+                withTimeout(5_000) { while (runCatching { writer.generation("doc") }.isSuccess) yield() }
+                assertFalse(closed.get())
+            } finally {
+                gate.complete(Unit)
+            }
             first.join()
             queued.join()
             barrier.join()
