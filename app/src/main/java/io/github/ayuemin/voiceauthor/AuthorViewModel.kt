@@ -3,18 +3,20 @@ package io.github.ayuemin.voiceauthor
 import android.app.Application
 import android.content.Intent
 import android.media.MediaPlayer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.provider.Settings
 import android.speech.SpeechRecognizer
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
-import kotlinx.coroutines.channels.Channel
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import java.io.InputStream
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -138,21 +140,12 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
     private val redo = ArrayDeque<List<Segment>>()
     private var player: MediaPlayer? = null
     private var playback: Job? = null
-    private var generation = 0L
-    private data class Save(val id: String, val body: String, val generation: Long)
-    private val writes = Channel<Save>(Channel.UNLIMITED)
+    /**
+     * Single durable writer for this ViewModel: regular autosave, the durable SENDING claim and the
+     * atomic apply + remove all go through it, so no snapshot can overwrite a newer commit.
+     */
+    private val writer = NotebookWriter { snapshot -> store.commit(snapshot) }
     private val writerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val writer = writerScope.launch {
-        for (save in writes) {
-            try {
-                store.saveSerialized(save.id, save.body)
-                withContext(Dispatchers.Main) { if (save.generation == generation) saveStatus = "Сохранено" }
-            } catch (_: Exception) {
-                diagnostics.record(DiagnosticStage.DOCUMENT_WRITE, DiagnosticCode.STORAGE)
-                withContext(Dispatchers.Main) { saveStatus = "Не сохранено"; error = "Не удалось сохранить документ. Не закрывай приложение; экспортируй текст." }
-            }
-        }
-    }.also { it.invokeOnCompletion { writerScope.cancel() } }
     val speech = SpeechController(app, { partial = it }, { _, _, _ ->
         // Stable speech is applied only through the correlated session update below.
     }, { state ->
@@ -160,9 +153,13 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         if (state == SpeechState.RECORDING) recordingStarted = System.currentTimeMillis()
         if (state == SpeechState.STOPPED) {
             partial = ""
-            captureBook?.let { it.checkpoint("Пауза диктовки"); saveNow(it) }
+            captureBook?.let {
+                it.checkpoint("Пауза диктовки")
+                // Stop is an explicit batch boundary; a pause never is.
+                flushDictationBatch(it)
+                saveNow(it)
+            }
             captureBook = null
-            if (closing) writes.close()
         }
     }, { error = it }, onLineBreak = { count ->
         // Only article dictation may add line breaks; a spoken command never edits the article.
@@ -180,12 +177,21 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
                     book.requestState = "interrupted"; saveNow(book)
                     error = "Предыдущая обработка прервана. Оригинал сохранён; сетевого повтора не будет."
                 }
+                // A request may or may not have reached the provider before the process died:
+                // SENDING becomes UNKNOWN, which is never auto-resent.
+                books.forEach { book ->
+                    val recovered = book.outbox.recover()
+                    if (recovered != book.outbox) { book.outbox = recovered; saveNow(book) }
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) {
                 diagnostics.record(DiagnosticStage.DOCUMENT_READ, DiagnosticCode.STORAGE)
                 error = "Не удалось прочитать хранилище. Данные не удалены; проверь свободное место."
             }
             loading = false
+            // Auto-resume is limited to QUEUED operations of the current provider and only when the
+            // user already allowed sending; the driver re-checks both before every claim.
+            if (preferences.networkEditorEnabled && editorFingerprint().isNotBlank()) drainEditorQueue()
         }
     }
     fun create() {
@@ -267,6 +273,8 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         if (undo.size > 100) undo.removeFirst()
         redo.clear()
         repeat(count) { book.document.appendLineBreak() }
+        // A paragraph boundary is an explicit batch boundary; a pause is not.
+        if (count > 1) flushDictationBatch(book)
         changed(book, immediate = true)
     }
 
@@ -431,6 +439,8 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
         dictationTarget = next
         if (audio != null) attachAudio(book, next.start, value, audio)
         undo.clear(); redo.clear()
+        // Only speech finalized after opt-in enters the editor queue; nothing older is picked up.
+        noteDictationChunk(book, target.start, next.start)
         changed(book, immediate = true)
     }
 
@@ -711,6 +721,397 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
     fun stopPlayback() { playback?.cancel(); playback = null; try { player?.release() } catch (_: Exception) { }; player = null }
     fun systemVoiceSettings() { app.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     fun clearError() { error = "" }
+
+    // ---- Semantic editor queue (T03) -------------------------------------------------------------
+    // One durable path: the outbox lives in the same notebook snapshot as the text, a claim is
+    // committed as SENDING before any request, and a received text is applied and the operation
+    // removed in one commit. All notebook mutation stays on the main thread; only the fsync runs
+    // on IO.
+
+    private val editorClient = SemanticEditorClient()
+    private var activeEditorCancel: CorrectionCancellation? = null
+    private var editorDrainJob: Job? = null
+    /** New finals since the last flush; only these may be sent, never older draft text. */
+    private data class DictationBatch(val documentId: String, val start: Int, val end: Int)
+    private var dictationBatch: DictationBatch? = null
+
+    /** Pending editor operations of the open document in send order; empty when nothing is queued. */
+    val editorQueue: List<OutboxOperation> get() { tick; return current?.let { it.outbox.pending(it.id) }.orEmpty() }
+
+    /** Human-readable state of the last drain attempt; "" before the first one. */
+    var editorQueueStatus by mutableStateOf(""); private set
+
+    private val editorQueueDriver by lazy { EditorQueueDriver(EditorQueueHooks()) }
+
+    private fun bookById(id: String): Notebook? = current?.takeIf { it.id == id } ?: books.firstOrNull { it.id == id }
+
+    private fun editorFingerprint(): String =
+        NotebookStore.providerFingerprint(preferences.endpoint, preferences.correctionModel)
+
+    private fun hasInternet(): Boolean {
+        val manager = app.getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = manager.activeNetwork ?: return false
+        val capabilities = manager.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }
+
+    private fun splitsSurrogate(text: String, index: Int): Boolean =
+        index in 1 until text.length && text[index].isLowSurrogate()
+
+    /** Marker stored in [OutboxOperation.targetId] for a command captured on an explicit range. */
+    private fun rangeMarker(start: Int, end: Int, original: String): String = "range:$start:$end:$original"
+
+    /** Captured range plus the exact original text, so a later edit can never be rewritten blindly. */
+    private fun parseRangeMarker(value: String?): Triple<Int, Int, String>? {
+        if (value == null || !value.startsWith("range:")) return null
+        val fields = value.split(':', limit = 4)
+        if (fields.size != 4) return null
+        val start = fields[1].toIntOrNull() ?: return null
+        val end = fields[2].toIntOrNull() ?: return null
+        return Triple(start, end, fields[3])
+    }
+
+    /**
+     * Durably commits the current in-memory notebook through the single writer. Must be called on
+     * the main thread: the snapshot is encoded there so no notebook state is read off-main. Returns
+     * true only after [NotebookStore.commit] returned; a stale generation is retried with a fresh
+     * one instead of losing the change.
+     */
+    private suspend fun commitNotebook(book: Notebook): Boolean {
+        repeat(4) {
+            val generation = try { writer.generation(book.id) } catch (_: IllegalStateException) { return false }
+            val snapshot = try {
+                store.snapshot(book)
+            } catch (_: Exception) {
+                diagnostics.record(DiagnosticStage.DOCUMENT_WRITE, DiagnosticCode.STORAGE)
+                return false
+            }
+            val outcome = try {
+                withContext(Dispatchers.IO) { writer.submit(book.id, generation) { snapshot } }
+            } catch (_: Exception) {
+                diagnostics.record(DiagnosticStage.DOCUMENT_WRITE, DiagnosticCode.STORAGE)
+                return false
+            }
+            if (outcome is WriteOutcome.Committed) return true
+        }
+        return false
+    }
+
+    private inner class EditorQueueHooks : EditorQueueDriver.Hooks {
+        override suspend fun isConnected(): Boolean = hasInternet()
+        override suspend fun isOptedIn(): Boolean = preferences.networkEditorEnabled
+        override suspend fun providerFingerprint(): String? = editorFingerprint().ifBlank { null }
+        override suspend fun documentIds(): List<String> = books.map { it.id }
+
+        override suspend fun claimNext(documentId: String, providerFingerprint: String): OutboxOperation? {
+            val book = bookById(documentId) ?: return null
+            // Never rebind an operation silently: a different provider needs explicit confirmation.
+            if (book.outboxAwaitingProviderConfirmation(documentId, providerFingerprint) != null) return null
+            val operation = book.nextOutboxOperation(documentId, providerFingerprint) ?: return null
+            val previous = book.outbox
+            book.outbox = book.outbox.markSending(operation.id)
+            val claimed = book.outbox.operations.firstOrNull { it.id == operation.id }
+            if (claimed == null || claimed.state != OutboxState.SENDING || !commitNotebook(book)) {
+                book.outbox = previous
+                return null
+            }
+            tick++
+            return claimed
+        }
+
+        override suspend fun send(operation: OutboxOperation): String {
+            val book = bookById(operation.documentId) ?: throw IllegalStateException("Документ очереди не найден")
+            val key = apiKey()
+            if (key.isBlank()) throw IllegalStateException("Ключ редактора недоступен")
+            val settings = EditorSettings(preferences.endpoint, preferences.correctionModel, key)
+            val context = EditorContext(
+                systemInstructions = preferences.editorSystemPrompt,
+                styleProfile = "",
+                knowledge = KnowledgeMaterials.contextMaterials(app, preferences),
+            )
+            val articleText = book.document.text
+            if (articleText.isBlank()) throw IllegalArgumentException("Пустой документ")
+            val revision = book.revision
+            val cancellation = CorrectionCancellation()
+            activeEditorCancel = cancellation
+            try {
+                return withContext(Dispatchers.IO) {
+                    when (operation.kind) {
+                        OutboxKind.DICTATION -> editorClient.cleanup(
+                            settings, context, CleanupRequest(articleText, revision, operation.text), cancellation,
+                        ).text
+                        OutboxKind.COMMAND -> {
+                            val target = commandTarget(operation, articleText)
+                                ?: throw IllegalArgumentException("Цель правки устарела")
+                            editorClient.editVoice(
+                                settings, context,
+                                VoiceEditRequest(articleText, revision, target, operation.text), cancellation,
+                            ).replacement
+                        }
+                    }
+                }
+            } finally {
+                activeEditorCancel = null
+            }
+        }
+
+        override suspend fun applyAndRemove(documentId: String, operationId: String, text: String): Boolean {
+            val book = bookById(documentId) ?: return false
+            val operation = book.outbox.operations.firstOrNull { it.id == operationId } ?: return false
+            if (operation.state != OutboxState.SENDING) return false
+            if (book.outbox.head(documentId)?.id != operationId) return false
+            val segments = book.document.segments.toList()
+            val events = book.document.events.toSet()
+            val outbox = book.outbox
+            val fingerprints = book.outboxFingerprints
+            val revision = book.revision
+            val updatedAt = book.updatedAt
+            val applied = applyEditorText(book, operation, text)
+            // An ambiguous or stale match is never applied by eye: the operation stays unsent.
+            if (!applied) return false
+            book.resolveOutbox(operationId)
+            book.checkpoint("Правка редактора")
+            book.revision++
+            book.updatedAt = System.currentTimeMillis()
+            if (!commitNotebook(book)) {
+                // Nothing is durable, so roll the in-memory document back to its committed form.
+                book.document.segments.clear()
+                book.document.segments += segments
+                book.document.events.clear()
+                book.document.events += events
+                book.outbox = outbox
+                book.outboxFingerprints = fingerprints
+                book.revision = revision
+                book.updatedAt = updatedAt
+                return false
+            }
+            tick++
+            return true
+        }
+
+        override suspend fun markUnknown(documentId: String, operationId: String) {
+            val book = bookById(documentId) ?: return
+            val previous = book.outbox
+            book.outbox = book.outbox.markUnknown(operationId)
+            if (!commitNotebook(book)) {
+                book.outbox = previous
+                throw NotebookStorageException("Не удалось сохранить состояние очереди")
+            }
+            tick++
+        }
+
+        override suspend fun markFailed(documentId: String, operationId: String) {
+            val book = bookById(documentId) ?: return
+            val previous = book.outbox
+            book.outbox = book.outbox.markFailed(operationId)
+            if (!commitNotebook(book)) {
+                book.outbox = previous
+                throw NotebookStorageException("Не удалось сохранить состояние очереди")
+            }
+            tick++
+        }
+    }
+
+    /** Replacement target for a command: the captured range, or the whole article when none. */
+    private fun commandTarget(operation: OutboxOperation, articleText: String): EditorTarget? {
+        val range = parseRangeMarker(operation.targetId) ?: return null
+        val (start, end, original) = range
+        if (start < 0 || end > articleText.length || start >= end) return null
+        if (articleText.substring(start, end) != original) return null
+        if (splitsSurrogate(articleText, start) || splitsSurrogate(articleText, end)) return null
+        return EditorTarget(start, end, original)
+    }
+
+    /**
+     * Applies one received text through the exact range it was captured for. Any mismatch means the
+     * author's text moved, so nothing is overwritten and the operation stays unsent.
+     */
+    private fun applyEditorText(book: Notebook, operation: OutboxOperation, text: String): Boolean {
+        if (text.isBlank()) return false
+        val source = book.document.text
+        val range = parseRangeMarker(operation.targetId) ?: return false
+        val (start, end, original) = range
+        if (start < 0 || end > source.length || start >= end) return false
+        if (splitsSurrogate(source, start) || splitsSurrogate(source, end)) return false
+        // The snapshot must still be the original one; a moved range is never rewritten.
+        if (source.substring(start, end) != original) return false
+        book.document.edit(source.replaceRange(start, end, text))
+        return true
+    }
+
+    /**
+     * Sends and resolves queued operations, one at a time, only for the provider they were captured
+     * for. Auto-resume applies to QUEUED operations only; UNKNOWN and FAILED stay manual.
+     */
+    fun drainEditorQueue() {
+        if (editorDrainJob?.isActive == true) return
+        editorDrainJob = viewModelScope.launch {
+            editorQueueStatus = "Отправляю очередь редактора…"
+            val result = try {
+                editorQueueDriver.drain()
+            } catch (cancelled: CancellationException) {
+                editorQueueStatus = "Очередь остановлена. Неизвестный результат требует ручного повтора."
+                throw cancelled
+            } finally {
+                tick++
+            }
+            editorQueueStatus = when (result.stop) {
+                DrainStop.NONE -> if (result.applied > 0) "Редактор применил: ${result.applied}." else "Очередь пуста."
+                DrainStop.ALREADY_DRAINING -> "Очередь уже отправляется."
+                DrainStop.OFFLINE -> "Нет сети: очередь сохранена и ждёт подключения."
+                DrainStop.NOT_OPTED_IN -> "Редактор выключен в настройках: очередь сохранена."
+                DrainStop.NO_PROVIDER -> "Не заданы endpoint и модель редактора: очередь ждёт."
+                DrainStop.PROVIDER_CHANGED -> "Провайдер изменился: очередь остановлена, нужен явный ответ."
+                DrainStop.UNSAFE_CLAIM -> "Очередь остановлена: операция не была сохранена как отправляемая."
+            }
+        }
+    }
+
+    /** Cancels the in-flight editor request; its operation stays durable as UNKNOWN after restart. */
+    fun cancelEditorRequest() { activeEditorCancel?.cancel() }
+
+    /**
+     * Queues the published [pendingCommand] and starts sending. The command is never applied by the
+     * UI path; the durable queue applies it once and removes it in the same commit. Returns false
+     * when there is nothing to queue or the editor is not configured/enabled.
+     */
+    fun sendPendingCommand(): Boolean {
+        val book = current ?: return false
+        val draft = pendingCommand ?: return false
+        if (draft.text.isBlank()) return false
+        if (!preferences.networkEditorEnabled) {
+            error = "Редактор выключен: разреши исходящие запросы в настройках."; return false
+        }
+        val fingerprint = editorFingerprint()
+        if (fingerprint.isBlank()) {
+            error = "Выбери endpoint и модель редактора в настройках."; return false
+        }
+        val source = book.document.text
+        val start = draft.start
+        val end = draft.end
+        // An explicit selection is bound to its exact text; without one the command owns the whole
+        // article it was spoken for, so a later edit can never be rewritten blindly.
+        val targetId = if (start != null && end != null && end > start && start >= 0 && end <= source.length) {
+            rangeMarker(start, end, source.substring(start, end))
+        } else if (source.isNotBlank()) {
+            rangeMarker(0, source.length, source)
+        } else null
+        if (targetId == null) { error = "Документ пуст: правке нечего менять."; return false }
+        val queued = book.enqueueOutbox(
+            UUID.randomUUID().toString(), targetId, book.revision, draft.text.trim(), OutboxKind.COMMAND, fingerprint,
+        )
+        if (!queued) {
+            error = "В очереди уже есть неприменённая команда для этого документа."; return false
+        }
+        pendingCommand = null
+        changed(book, immediate = true)
+        drainEditorQueue()
+        return true
+    }
+
+    /** Queues whatever stable speech is buffered and starts sending it. */
+    fun sendPendingDictation(): Boolean {
+        val book = current ?: return false
+        if (!preferences.networkEditorEnabled) return false
+        val batch = dictationBatch ?: return false
+        if (batch.documentId != book.id) return false
+        val fingerprint = editorFingerprint()
+        if (fingerprint.isBlank()) return false
+        flushDictationBatch(book)
+        return true
+    }
+
+    /**
+     * Explicit user confirmation that the current provider may receive the queued operations. This
+     * is the only path that rebinds a queue after an endpoint/model change.
+     */
+    fun confirmEditorQueueProvider(): Boolean {
+        val book = current ?: return false
+        val fingerprint = editorFingerprint()
+        if (fingerprint.isBlank()) { error = "Выбери endpoint и модель редактора в настройках."; return false }
+        if (book.bindAllOutboxProviders(fingerprint).isEmpty()) return false
+        saveNow(book)
+        drainEditorQueue()
+        return true
+    }
+
+    /** Manual retry of an UNKNOWN or FAILED operation under a new id and the current provider. */
+    fun retryEditorOperation(operationId: String): Boolean {
+        val book = current ?: return false
+        val fingerprint = editorFingerprint()
+        if (fingerprint.isBlank()) { error = "Выбери endpoint и модель редактора в настройках."; return false }
+        if (!book.retryOutbox(operationId, UUID.randomUUID().toString(), fingerprint)) return false
+        saveNow(book)
+        drainEditorQueue()
+        return true
+    }
+
+    /** Drops an operation without applying it. */
+    fun discardEditorOperation(operationId: String): Boolean {
+        val book = current ?: return false
+        if (book.outbox.operations.none { it.id == operationId }) return false
+        book.discardOutbox(operationId)
+        saveNow(book)
+        return true
+    }
+
+    /**
+     * Extends the pending dictation batch with one freshly finalized chunk that now occupies
+     * [start] until [end] of the article, and flushes it at the agreed volume. Pause never flushes.
+     */
+    private fun noteDictationChunk(book: Notebook, start: Int, end: Int) {
+        if (end <= start) return
+        val fingerprint = editorFingerprint()
+        if (!preferences.networkEditorEnabled || fingerprint.isBlank()) return
+        val pending = dictationBatch
+        if (pending != null && pending.documentId != book.id) return
+        if (pending != null && pending.end != start) {
+            // A non-contiguous run starts a new batch; the earlier one is sent first, in order.
+            enqueueDictationBatch(book, fingerprint, pending)
+            dictationBatch = DictationBatch(book.id, start, end)
+        } else if (pending == null) {
+            dictationBatch = DictationBatch(book.id, start, end)
+        } else {
+            dictationBatch = pending.copy(end = end)
+        }
+        val batch = dictationBatch ?: return
+        val text = book.document.text
+        if (batch.end > text.length) { dictationBatch = null; return }
+        if (EditorBatcher.decide(text.substring(batch.start, batch.end)).flush) {
+            enqueueDictationBatch(book, fingerprint, batch)
+        }
+    }
+
+    /** Flushes the buffered batch at an explicit boundary or stop. Pause alone never calls this. */
+    private fun flushDictationBatch(book: Notebook) {
+        val batch = dictationBatch ?: return
+        if (batch.documentId != book.id) return
+        val fingerprint = editorFingerprint()
+        if (!preferences.networkEditorEnabled || fingerprint.isBlank()) { dictationBatch = null; return }
+        enqueueDictationBatch(book, fingerprint, batch)
+    }
+
+    private fun enqueueDictationBatch(book: Notebook, fingerprint: String, batch: DictationBatch) {
+        if (dictationBatch == batch) dictationBatch = null
+        val source = book.document.text
+        if (batch.start < 0 || batch.end > source.length || batch.start >= batch.end) return
+        if (splitsSurrogate(source, batch.start) || splitsSurrogate(source, batch.end)) return
+        var start = batch.start
+        var end = batch.end
+        // The stored span may include the insertion separator; only the words are the operation.
+        while (start < end && source[start].isWhitespace()) start++
+        while (end > start && source[end - 1].isWhitespace()) end--
+        if (start >= end) return
+        val text = source.substring(start, end)
+        if (text.isBlank()) return
+        val targetId = rangeMarker(start, end, text)
+        val queued = book.enqueueOutbox(UUID.randomUUID().toString(), targetId, book.revision, text, OutboxKind.DICTATION, fingerprint)
+        if (!queued) return
+        saveNow(book)
+        drainEditorQueue()
+    }
+
     private fun changed(book: Notebook, immediate: Boolean = false) {
         book.revision++; book.updatedAt = System.currentTimeMillis(); tick++
         saveStatus = "Сохраняю…"
@@ -720,13 +1121,37 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
     fun saveNow(book: Notebook? = current) {
         if (book == null) return
         debounce?.cancel(); saveStatus = "Сохраняю…"
-        val save = Save(book.id, NotebookStore.encode(book), ++generation)
-        if (!writes.trySend(save).isSuccess) { saveStatus = "Не сохранено"; error = "Хранилище закрывается; экспортируй текст" }
+        // Encode on the main thread: notebook state is only read where it is owned, and a stale
+        // generation is rejected by the writer instead of overwriting a newer commit.
+        val generation = try { writer.generation(book.id) } catch (_: IllegalStateException) { return }
+        val snapshot = try {
+            store.snapshot(book)
+        } catch (_: Exception) {
+            saveStatus = "Не сохранено"; error = "Не удалось подготовить документ к сохранению; экспортируй текст."; return
+        }
+        writerScope.launch {
+            try {
+                val outcome = writer.submit(book.id, generation) { snapshot }
+                if (outcome is WriteOutcome.Committed) withContext(Dispatchers.Main) { saveStatus = "Сохранено" }
+            } catch (_: Exception) {
+                diagnostics.record(DiagnosticStage.DOCUMENT_WRITE, DiagnosticCode.STORAGE)
+                withContext(Dispatchers.Main) {
+                    saveStatus = "Не сохранено"
+                    error = "Не удалось сохранить документ. Не закрывай приложение; экспортируй текст."
+                }
+            }
+        }
     }
     override fun onCleared() {
         closing = true; current?.let { it.checkpoint("Выход"); saveNow(it) }
-        activeCorrection?.cancel(); speech.close(); stopPlayback()
-        if (!speech.busy) writes.close()
+        activeCorrection?.cancel(); activeEditorCancel?.cancel(); speech.close(); stopPlayback()
+        writerScope.launch {
+            withContext(NonCancellable) {
+                runCatching { writer.flush() }
+                writer.close()
+            }
+            writerScope.cancel()
+        }
         super.onCleared()
     }
 }
