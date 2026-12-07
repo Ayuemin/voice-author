@@ -795,7 +795,11 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
                 diagnostics.record(DiagnosticStage.DOCUMENT_WRITE, DiagnosticCode.STORAGE)
                 return false
             }
-            if (outcome is WriteOutcome.Committed) return true
+            // A cancelled call that still became durable is a real commit: reporting failure here
+            // would roll memory back to text the file no longer holds.
+            if (outcome is WriteOutcome.Committed ||
+                (outcome is WriteOutcome.Cancelled && outcome.durable != null)
+            ) return true
         }
         return false
     }
@@ -894,10 +898,13 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
 
         override suspend fun markUnknown(documentId: String, operationId: String) {
             val book = bookById(documentId) ?: return
-            val previous = book.outbox
             book.outbox = book.outbox.markUnknown(operationId)
+            // The unknown outcome is the truth even when persisting it fails: never restore SENDING,
+            // or a later restart-driven recovery would be the only thing that ever clears it.
             if (!commitNotebook(book)) {
-                book.outbox = previous
+                diagnostics.record(DiagnosticStage.DOCUMENT_WRITE, DiagnosticCode.STORAGE)
+                error = "Результат не сохранён: состояние очереди записано только в память"
+                tick++
                 throw NotebookStorageException("Не удалось сохранить состояние очереди")
             }
             tick++
