@@ -27,6 +27,23 @@ class Notebook(val id: String = UUID.randomUUID().toString(), var title: String 
     var outboxFingerprints: Map<String, String> = emptyMap()
         internal set
 
+    private val storedRebuildAttempts = mutableListOf<RebuildAttempt>()
+
+    /**
+     * Explicit rebuild attempts stored in document order with stable ids. Each attempt keeps its
+     * exact text, status and unresolved questions. Mutate only through
+     * [addRebuildAttempt]/[replaceRebuildAttempt]/[removeRebuildAttempt], which enforce ownership:
+     * an attempt must belong to this notebook, ids are unique, questions must point at their own
+     * attempt, and a follow-up must reference an attempt stored here.
+     */
+    val rebuildAttempts: List<RebuildAttempt> get() = storedRebuildAttempts
+
+    /** Replaces the whole list while decoding; the caller has already validated it. */
+    internal fun restoreRebuildAttempts(value: List<RebuildAttempt>) {
+        storedRebuildAttempts.clear()
+        storedRebuildAttempts += value
+    }
+
     fun checkpoint(reason: String) {
         if (history.lastOrNull()?.segments != document.segments) history += Version(document.segments.toList(), reason)
     }
@@ -122,6 +139,56 @@ class Notebook(val id: String = UUID.randomUUID().toString(), var title: String 
         outboxFingerprints = (outboxFingerprints - operationId) + (newId to providerFingerprint)
         return true
     }
+
+    /** Stored rebuild attempt by its stable id, or null. */
+    fun rebuildAttempt(attemptId: String): RebuildAttempt? =
+        storedRebuildAttempts.firstOrNull { it.id == attemptId }
+
+    /**
+     * Appends [attempt] when it belongs to this notebook, its id is free, its questions are
+     * uniquely identified and any previous attempt it refers to is already stored. Returns false
+     * without mutating the notebook otherwise.
+     */
+    fun addRebuildAttempt(attempt: RebuildAttempt): Boolean {
+        if (!ownsRebuildAttempt(attempt)) return false
+        if (storedRebuildAttempts.any { it.id == attempt.id }) return false
+        if (!hasStoredPrevious(attempt)) return false
+        storedRebuildAttempts += attempt
+        return true
+    }
+
+    /**
+     * Replaces a stored attempt under the same id, keeping its list position and therefore its
+     * order in the snapshot. Returns false for an unknown id, a foreign notebook or a broken
+     * follow-up reference.
+     */
+    fun replaceRebuildAttempt(attempt: RebuildAttempt): Boolean {
+        if (!ownsRebuildAttempt(attempt)) return false
+        val index = storedRebuildAttempts.indexOfFirst { it.id == attempt.id }
+        if (index < 0) return false
+        if (!hasStoredPrevious(attempt)) return false
+        storedRebuildAttempts[index] = attempt
+        return true
+    }
+
+    /**
+     * Removes an attempt unless another stored attempt still refers to it as its previous attempt;
+     * dangling references would make the snapshot unreadable.
+     */
+    fun removeRebuildAttempt(attemptId: String): Boolean {
+        if (storedRebuildAttempts.none { it.id == attemptId }) return false
+        if (storedRebuildAttempts.any { it.previousAttemptId == attemptId }) return false
+        storedRebuildAttempts.removeAll { it.id == attemptId }
+        return true
+    }
+
+    private fun ownsRebuildAttempt(attempt: RebuildAttempt): Boolean =
+        attempt.notebookId == id &&
+            attempt.questions.all { it.attemptId == attempt.id } &&
+            attempt.questions.map { it.id }.toSet().size == attempt.questions.size
+
+    private fun hasStoredPrevious(attempt: RebuildAttempt): Boolean =
+        attempt.previousAttemptId?.let { previous -> storedRebuildAttempts.any { it.id == previous } } ?: true
 }
 
 open class NotebookStorageException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
@@ -230,6 +297,7 @@ class NotebookStore(private val root: File) {
         private val ID_PATTERN = Regex("[a-zA-Z0-9_-]{1,80}")
 
         fun encode(book: Notebook): String {
+            validateRebuildAttempts(book.id, book.rebuildAttempts)
             val liveIds = book.outbox.operations.mapTo(HashSet()) { it.id }
             val fingerprints = JSONObject().apply {
                 book.outboxFingerprints.forEach { (id, fingerprint) ->
@@ -251,6 +319,18 @@ class NotebookStore(private val root: File) {
                 }) } })
                 put("outbox", outboxJson(book.outbox))
                 if (fingerprints.length() > 0) put("outboxFingerprints", fingerprints)
+                if (book.rebuildAttempts.isNotEmpty()) {
+                    put("rebuildAttempts", JSONArray().apply {
+                        book.rebuildAttempts.forEach { attempt ->
+                            val encoded = try {
+                                RebuildJson.encode(attempt)
+                            } catch (error: RebuildJsonException) {
+                                throw NotebookCorruptionException("Попытка пересборки не сериализуется", error)
+                            }
+                            put(JSONObject(encoded))
+                        }
+                    })
+                }
             }.toString()
         }
 
@@ -316,6 +396,8 @@ class NotebookStore(private val root: File) {
                 }
                 book.outbox = outbox.recover()
                 book.outboxFingerprints = readFingerprints(json.opt("outboxFingerprints"), outbox)
+                // Optional: snapshots written before attempts existed have no such key and stay valid.
+                book.restoreRebuildAttempts(readRebuildAttempts(json.opt("rebuildAttempts"), book.id))
             }
             return book
         }
@@ -407,6 +489,58 @@ class NotebookStore(private val root: File) {
                 if (fingerprint is String && fingerprint.isNotBlank()) result[id] = fingerprint
             }
             return result
+        }
+
+        /**
+         * Reads the optional attempt list. Every entry must decode to a complete attempt that
+         * belongs to this notebook; ids must be unique and follow-up links must point inside the
+         * same list. A failure is corruption, never a partially loaded list.
+         */
+        private fun readRebuildAttempts(value: Any?, notebookId: String): List<RebuildAttempt> {
+            if (value == null || value == JSONObject.NULL) return emptyList()
+            if (value !is JSONArray) throw NotebookCorruptionException("Список попыток пересборки повреждён")
+            val attempts = ArrayList<RebuildAttempt>(value.length())
+            for (index in 0 until value.length()) {
+                val item = value.opt(index)
+                if (item !is JSONObject) throw NotebookCorruptionException("Попытка пересборки повреждена")
+                val attempt = try {
+                    RebuildJson.decode(item.toString())
+                } catch (error: RebuildJsonException) {
+                    throw NotebookCorruptionException("Попытка пересборки повреждена", error)
+                }
+                attempts += attempt
+            }
+            validateRebuildAttempts(notebookId, attempts)
+            return attempts
+        }
+
+        /**
+         * Enforces the same ownership rules on write that [readRebuildAttempts] enforces on load,
+         * so an invalid notebook cannot produce an unreadable snapshot.
+         */
+        private fun validateRebuildAttempts(notebookId: String, attempts: List<RebuildAttempt>) {
+            val ids = HashSet<String>()
+            attempts.forEach { attempt ->
+                if (attempt.notebookId != notebookId) {
+                    throw NotebookCorruptionException("Попытка пересборки принадлежит чужому документу")
+                }
+                if (!ids.add(attempt.id)) {
+                    throw NotebookCorruptionException("Повтор идентификатора попытки: ${attempt.id}")
+                }
+                if (attempt.questions.map { it.id }.toSet().size != attempt.questions.size) {
+                    throw NotebookCorruptionException("Повтор идентификатора вопроса в попытке: ${attempt.id}")
+                }
+                if (attempt.questions.any { it.attemptId != attempt.id }) {
+                    throw NotebookCorruptionException("Вопрос относится к другой попытке: ${attempt.id}")
+                }
+            }
+            attempts.forEach { attempt ->
+                attempt.previousAttemptId?.let { previous ->
+                    if (previous !in ids) {
+                        throw NotebookCorruptionException("Ссылка на отсутствующую попытку: $previous")
+                    }
+                }
+            }
         }
 
         private fun segmentsJson(segments: List<Segment>) = JSONArray().apply {
