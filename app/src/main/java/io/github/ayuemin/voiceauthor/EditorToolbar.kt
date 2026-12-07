@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -15,11 +16,22 @@ import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/**
+ * Bottom editor toolbar.
+ *
+ * The voice group is two adjacent, visibly labelled buttons: [CaptureMode.DICTATION] ("Диктовать")
+ * and [CaptureMode.COMMAND] ("Дать правку"). Each button reports its own active/inactive state and
+ * can be disabled on its own; an active button always stays tappable so its session can be stopped,
+ * and the other mode stays tappable so a running session can be switched. The new parameters are
+ * optional: callers that do not pass them keep the previous single record button behaviour.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EditorToolbar(
     correcting: Boolean,
@@ -33,6 +45,12 @@ internal fun EditorToolbar(
     onNewline: () -> Unit,
     onParagraph: () -> Unit,
     onRecord: () -> Unit,
+    captureMode: CaptureMode? = null,
+    dictateEnabled: Boolean = true,
+    commandEnabled: Boolean = false,
+    commandDisabledReason: String = "Недоступно: нужна сеть и настройка правки",
+    onDictate: (() -> Unit)? = null,
+    onCommand: (() -> Unit)? = null,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 4.dp).padding(top = 4.dp, bottom = 8.dp)) {
         val editing: @Composable () -> Unit = {
@@ -44,33 +62,87 @@ internal fun EditorToolbar(
                 ToolButton("Новый абзац", Glyph.Paragraph, onParagraph, enabled = breaksEnabled)
             }
         }
-        val record: @Composable () -> Unit = {
-            OutlinedIconButton(
-                onClick = onRecord,
-                modifier = Modifier.size(56.dp).testTag("record").semantics {
-                    contentDescription = if (isRecording) "Пауза записи" else "Начать запись"
-                },
-                colors = IconButtonDefaults.outlinedIconButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+        // A legacy call has no explicit mode: recording then means dictation.
+        val dictating = isRecording && captureMode != CaptureMode.COMMAND
+        val commanding = captureMode == CaptureMode.COMMAND
+        val dictateClick = onDictate ?: onRecord
+        val voice: @Composable () -> Unit = {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (isLoading) CircularProgressIndicator(Modifier.size(22.dp), color = LocalContentColor.current, strokeWidth = 2.dp)
-                else ToolGlyph(if (isRecording) Glyph.Pause else Glyph.Mic)
+                VoiceModeButton(
+                    label = "Диктовать",
+                    active = dictating,
+                    enabled = dictating || dictateEnabled,
+                    loading = isLoading,
+                    modifier = Modifier.testTag("record"),
+                    onClick = dictateClick,
+                )
+                VoiceModeButton(
+                    label = "Дать правку",
+                    active = commanding,
+                    enabled = commanding || (commandEnabled && onCommand != null),
+                    disabledReason = commandDisabledReason,
+                    modifier = Modifier.testTag("command"),
+                    onClick = onCommand ?: {},
+                )
             }
         }
-        // 5 × 48dp touch targets, 56dp for recording, and a 16dp dead zone.
-        if (maxWidth >= 312.dp) {
+        // 5 × 48dp editing targets, a 16dp dead zone and two labelled voice buttons. Below the
+        // single-row width the voice group moves under the editing tools and may wrap by label
+        // width, so a large system font cannot clip either label.
+        if (maxWidth >= 560.dp) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 editing()
                 Spacer(Modifier.width(16.dp))
                 Spacer(Modifier.weight(1f))
-                record()
+                voice()
             }
         } else {
             Column(Modifier.fillMaxWidth()) {
                 editing()
                 Spacer(Modifier.height(16.dp))
-                Box(Modifier.align(Alignment.End)) { record() }
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { voice() }
             }
         }
+    }
+}
+
+/** A labelled voice-mode button: visible text, own active state and own disabled state. */
+@Composable
+private fun VoiceModeButton(
+    label: String,
+    active: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    loading: Boolean = false,
+    disabledReason: String = "Недоступно",
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = 48.dp).semantics {
+            contentDescription = label
+            selected = active
+            stateDescription = when {
+                !enabled -> disabledReason
+                active -> "Активно"
+                else -> "Неактивно"
+            }
+        },
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+            contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        ),
+    ) {
+        if (loading) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(6.dp))
+        }
+        Text(label, maxLines = 2)
     }
 }
 
