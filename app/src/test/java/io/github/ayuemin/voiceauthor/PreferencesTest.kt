@@ -9,6 +9,20 @@ import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class) @Config(sdk = [35])
 class PreferencesTest {
+    @Test fun pageDesignPersistsIndependentlyFromApplicationTheme() {
+        val context = RuntimeEnvironment.getApplication()
+        val settings = context.getSharedPreferences("settings", 0)
+        settings.edit().clear().commit()
+        try {
+            val p = AppPreferences(theme = "dark", font = "mono", fontSize = 23f,
+                pageArtwork = PageArtworkSettings(style = PageStyle.Paper, zoom = 1.8f, offsetX = 0.4f),
+                pageMargins = 32f, readingSizeAdjustment = 6f)
+            p.save(context)
+            assertEquals(p, AppPreferences.read(context))
+            assertEquals(PageStyle.Paper, AppPreferences.read(context).activeArtwork().style)
+        } finally { settings.edit().clear().commit() }
+    }
+
     @Test fun previousPromptSurvivesUpgradeAndNewPromptPersistsSeparately() {
         val context = RuntimeEnvironment.getApplication()
         val preferences = context.getSharedPreferences("settings", 0)

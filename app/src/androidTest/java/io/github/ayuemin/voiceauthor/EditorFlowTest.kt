@@ -24,6 +24,9 @@ class EditorFlowTest {
         compose.onNodeWithTag("editor").performTextInput("## Ручной заголовок\nПрога оказалась толковой.")
         compose.waitUntil(10000) { compose.onAllNodesWithText("Сохранено").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithContentDescription("Библиотека").performClick()
+        compose.onNodeWithTag("library-drawer-sheet").assertIsDisplayed()
+        compose.onNodeWithTag("library-search").assertIsDisplayed()
+        compose.onNodeWithTag("new-document").assertIsDisplayed()
         compose.onNodeWithTag("document-row-0").assertExists()
         compose.onNodeWithTag("document-row-0").performClick()
         compose.onNodeWithTag("editor").assertTextEquals("## Ручной заголовок\nПрога оказалась толковой.")

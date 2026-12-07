@@ -30,7 +30,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.*
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
@@ -72,9 +71,9 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
     var follow by remember { mutableStateOf(true) }
     val scroll = rememberScrollState()
     var editorCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val ink = MaterialTheme.colorScheme.onBackground
+    val ink = LocalPageInk.current
     val accent = MaterialTheme.colorScheme.primary
-    val draft = MaterialTheme.colorScheme.onSurfaceVariant
+    val draft = ink.copy(alpha = 0.85f)
     val focusManager = LocalFocusManager.current
     var editorFocused by remember { mutableStateOf(false) }
     var pointerDown by remember { mutableStateOf(false) }
@@ -90,7 +89,7 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
     val carriage = MaterialTheme.colorScheme.surfaceVariant
     val rail = MaterialTheme.colorScheme.outline
     val textStyle = TextStyle(color = ink, fontSize = p.fontSize.sp, lineHeight = (p.fontSize * p.lineHeight).sp,
-        fontFamily = when (p.font) { "sans" -> FontFamily.SansSerif; "mono" -> FontFamily.Monospace; else -> FontFamily.Serif })
+        fontFamily = PageFonts.pageFont(p.font))
 
     fun update(next: TextFieldValue, fast: Boolean = false) {
         val old = field
@@ -187,7 +186,7 @@ fun MechanismEditor(vm: AuthorViewModel, actions: EditorActions, modifier: Modif
             val viewport = maxHeight
             val striking = animationEnabled && follow && targetStart in field.text.indices && (animating || vm.isRecording)
             val anchor = if (striking) targetStart else field.text.length
-            Box(Modifier.fillMaxSize().verticalScroll(scroll, reverseScrolling = true).padding(horizontal = 24.dp)
+            Box(Modifier.fillMaxSize().verticalScroll(scroll, reverseScrolling = true).padding(horizontal = p.pageMargins.dp)
                 .pointerInput(Unit) {
                     // Observe without consuming: cursor placement and scrolling keep their own gestures.
                     awaitEachGesture {

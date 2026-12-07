@@ -1,0 +1,447 @@
+package io.github.ayuemin.voiceauthor
+
+import android.animation.ValueAnimator
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * State for [LibraryDrawer].
+ *
+ * The offset is stored as a fraction of the sheet width: `0f` is fully open and
+ * `-1f` is fully closed. A fraction survives rotation and window resizes without a
+ * partially dragged sheet jumping.
+ *
+ * Integrating screen:
+ *  - read [isOpen] for a fallback header button (`if (state.isOpen) state.close()`);
+ *  - call [open], [close] or [toggle] rather than editing a flag;
+ *  - [LibraryDrawer] already installs a [BackHandler] that closes the drawer, so the
+ *    host does not need to map back itself.
+ */
+@Stable
+class LibraryDrawerState(initiallyOpen: Boolean = false) {
+
+    /** Drawer position: 0 = open, -1 = closed. Not animated while a finger drags. */
+    internal val offset = Animatable(if (initiallyOpen) 0f else -1f, visibilityThreshold = 0.001f)
+    internal var scope: CoroutineScope? = null
+    private var settleJob: Job? = null
+
+    /** Target/open state. Set before the settle animation starts. */
+    var isOpen by mutableStateOf(initiallyOpen)
+        private set
+
+    /** True while a finger actively drags the drawer. */
+    var isDragging by mutableStateOf(false)
+        private set
+
+    /** True while the sheet must stay composed (open, dragging or settling). */
+    var isVisible by mutableStateOf(initiallyOpen)
+        private set
+
+    /** Visible fraction of the sheet: 0 closed, 1 open. Safe in draw/layout code. */
+    val progress: Float
+        get() = (offset.value + 1f).coerceIn(0f, 1f)
+
+    fun open() = settle(open = true)
+
+    fun close() = settle(open = false)
+
+    fun toggle() = settle(open = !isOpen)
+
+    /** Called once per drag, before the first delta is applied. */
+    internal suspend fun startDrag() {
+        settleJob?.cancel()
+        offset.stop()
+        isDragging = true
+        isVisible = true
+    }
+
+    /** Applies a drag delta immediately (snap, no animation). */
+    internal suspend fun dragBy(widthFraction: Float) {
+        if (!isDragging) return
+        offset.snapTo((offset.value + widthFraction).coerceIn(-1f, 0f))
+    }
+
+    internal fun settle(open: Boolean) {
+        isOpen = open
+        isDragging = false
+        if (open) isVisible = true
+        val animationScope = scope
+        if (animationScope == null) {
+            // Not composed yet: no animation is possible, so close immediately.
+            isVisible = open
+            return
+        }
+        settleJob?.cancel()
+        settleJob = animationScope.launch {
+            // Honour the system "Remove animations" accessibility setting.
+            val spec: AnimationSpec<Float> = if (ValueAnimator.areAnimatorsEnabled()) {
+                tween(durationMillis = 240, easing = FastOutSlowInEasing)
+            } else {
+                snap()
+            }
+            offset.animateTo(if (open) 0f else -1f, spec)
+            if (!isOpen) isVisible = false
+        }
+    }
+
+    /** Re-applies the requested open/closed position if it changed before composition. */
+    internal fun settleIfNeeded() {
+        if (isDragging || scope == null) return
+        val settled = if (isOpen) 0f else -1f
+        if (offset.value == settled) {
+            if (isVisible != isOpen) isVisible = isOpen
+        } else {
+            settle(isOpen)
+        }
+    }
+
+    internal fun detach() {
+        settleJob?.cancel()
+        settleJob = null
+        scope = null
+    }
+}
+
+@Composable
+fun rememberLibraryDrawerState(initiallyOpen: Boolean = false): LibraryDrawerState =
+    remember { LibraryDrawerState(initiallyOpen) }
+
+/**
+ * Wraps the whole screen in a modal library drawer that is opened by swiping right
+ * from the left edge and closed by swiping left, tapping the scrim or pressing back.
+ *
+ * Typical integration:
+ * ```
+ * val library = rememberLibraryDrawerState()
+ * LibraryDrawer(
+ *     state = library,
+ *     sheetContent = { Library(vm, Modifier.fillMaxSize()) },
+ * ) {
+ *     // existing screen content, unchanged
+ * }
+ * // optional fallback if the system owns the left-edge gesture:
+ * IconButton(onClick = library::open) { ... }
+ * ```
+ *
+ * Integration notes:
+ *  - The wrapper must be the outermost full-size container, inside the theme, so
+ *    the sheet can cover the whole editor. The sheet is edge-to-edge; apply window
+ *    insets inside [sheetContent].
+ *  - The drawer installs its own [BackHandler] while open. It is composed after
+ *    [content], so it wins over a host BackHandler; do not keep another sheet open
+ *    at the same time.
+ *  - With gesture navigation Android may claim a swipe that starts on the absolute
+ *    screen edge (system back keeps working). The in-app edge zone is only 24dp and
+ *    never consumes taps or vertical movement, so text editing, cursor movement and
+ *    scrolling are unaffected. Provide the header button as the fallback.
+ *  - Layout assumes LTR (sheet on the left).
+ */
+@Composable
+fun LibraryDrawer(
+    state: LibraryDrawerState,
+    modifier: Modifier = Modifier,
+    gesturesEnabled: Boolean = true,
+    sheetWidthFraction: Float = 0.88f,
+    edgeSwipeWidth: Dp = 24.dp,
+    scrimColor: Color = Color.Black.copy(alpha = 0.45f),
+    onDismissRequest: () -> Unit = { state.close() },
+    sheetContent: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val density = LocalDensity.current
+    val edgePx = with(density) { edgeSwipeWidth.toPx() }
+    val scope = rememberCoroutineScope()
+    val sheetFocus = remember { FocusRequester() }
+
+    // Move keyboard/accessibility focus into the sheet so TalkBack announces the pane and
+    // the editor stops receiving input while the modal is open. Restoring focus on close
+    // is the host's job (the editor keeps its own focus policy).
+    LaunchedEffect(state.isOpen) {
+        if (state.isOpen) {
+            withFrameNanos { }
+            runCatching { sheetFocus.requestFocus() }
+        }
+    }
+
+    // `open()` may be called before the drawer is composed (scope is null), so re-sync here.
+    LaunchedEffect(state) {
+        state.scope = scope
+        state.settleIfNeeded()
+    }
+    DisposableEffect(state) { onDispose { state.detach() } }
+
+    BoxWithConstraints(modifier.fillMaxSize().clipToBounds()) {
+        val viewportPx = constraints.maxWidth.toFloat()
+        val sheetPx = (viewportPx * sheetWidthFraction).coerceAtLeast(1f)
+        val sheetDp = with(density) { sheetPx.toDp() }
+
+        fun settleFrom(velocityPxPerSecond: Float) =
+            state.settle(settleOpen(state.offset.value, velocityPxPerSecond / sheetPx))
+
+        Box(
+            Modifier
+                .fillMaxSize()
+                // Initial pass: the edge strip is claimed before the text field sees the
+                // gesture, so a right swipe that starts within 24dp opens the drawer even
+                // over the editor. Nothing is consumed until the drag is definitely
+                // horizontal and rightward, so taps, vertical scroll and text selection
+                // away from the edge behave exactly as before.
+                .pointerInput(edgePx, sheetPx, gesturesEnabled) {
+                    detectHorizontalDrag(
+                        pass = PointerEventPass.Initial,
+                        abandonIfConsumed = false,
+                        direction = 1f,
+                        enabled = { gesturesEnabled && !state.isOpen && !state.isDragging },
+                        canStart = { it.x <= edgePx },
+                        onStart = { state.startDrag() },
+                        onDrag = { dx -> state.dragBy(dx / sheetPx) },
+                        onEnd = { v -> settleFrom(v) },
+                    )
+                }
+        ) {
+            // Content behind the modal is hidden from accessibility while the drawer is engaged.
+            Box(if (state.isVisible) Modifier.clearAndSetSemantics {} else Modifier) { content() }
+
+            if (state.isVisible) {
+                // Scrim alpha is read in the draw phase, so dragging never recomposes content.
+                // `clickable` provides both the tap handler and the accessible click action.
+                val scrimInteraction = remember { MutableInteractionSource() }
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawRect(scrimColor.copy(alpha = scrimColor.alpha * state.progress))
+                        }
+                        .clickable(
+                            interactionSource = scrimInteraction,
+                            indication = null,
+                            onClickLabel = "Закрыть библиотеку",
+                            onClick = onDismissRequest,
+                        )
+                )
+
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(sheetDp)
+                        .fillMaxHeight()
+                        .offset { IntOffset((state.offset.value * sheetPx).roundToInt(), 0) }
+                        .semantics {
+                            paneTitle = "Библиотека"
+                            contentDescription = "Библиотека"
+                        }
+                        .focusRequester(sheetFocus)
+                        .focusable()
+                        .testTag("library-drawer-sheet")
+                        .pointerInput(sheetPx) {
+                            detectHorizontalDrag(
+                                pass = PointerEventPass.Main,
+                                abandonIfConsumed = true,
+                                direction = -1f,
+                                // Also let a finger catch the sheet while it settles closed.
+                                enabled = { state.isVisible },
+                                canStart = { true },
+                                onStart = { state.startDrag() },
+                                onDrag = { dx -> state.dragBy(dx / sheetPx) },
+                                onEnd = { v -> settleFrom(v) },
+                            )
+                        },
+                    shape = RoundedCornerShape(topEnd = 20.dp, bottomEnd = 20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp,
+                    shadowElevation = 8.dp,
+                ) {
+                    Box(Modifier.fillMaxSize()) { sheetContent() }
+                }
+            }
+        }
+    }
+
+    // Composed AFTER content() on purpose: BackHandler dispatches to the most recently
+    // registered enabled callback, so the host's handlers (composed inside content)
+    // do not see back while the drawer is open. `isVisible` keeps back from reaching the
+    // host during the short close animation.
+    BackHandler(enabled = state.isVisible) { state.close() }
+}
+
+/**
+ * Boolean-friendly overload for screens that keep the flag in their own state.
+ *
+ * `open` is the requested position; [onOpenChange] is called when the drawer itself
+ * closes (swipe, scrim, back), so the caller can mirror it. The flag must be hoisted
+ * state: `var open by remember { mutableStateOf(false) }`.
+ */
+@Composable
+fun LibraryDrawer(
+    open: Boolean,
+    onOpenChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    sheetWidthFraction: Float = 0.88f,
+    edgeSwipeWidth: Dp = 24.dp,
+    scrimColor: Color = Color.Black.copy(alpha = 0.45f),
+    sheetContent: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val state = rememberLibraryDrawerState(open)
+
+    // External request -> drawer.
+    LaunchedEffect(open) { if (open != state.isOpen) state.settle(open) }
+    // Drawer-initiated close -> caller. Converges: after onOpenChange(false) `open` is false.
+    LaunchedEffect(state.isOpen) { if (state.isOpen != open) onOpenChange(state.isOpen) }
+
+    LibraryDrawer(
+        state = state,
+        modifier = modifier,
+        sheetWidthFraction = sheetWidthFraction,
+        edgeSwipeWidth = edgeSwipeWidth,
+        scrimColor = scrimColor,
+        sheetContent = sheetContent,
+        content = content,
+    )
+}
+
+/** Sheet-widths per second that count as a dismiss/open fling. */
+private const val FLING_FRACTION_PER_SECOND = 1.0f
+
+private fun settleOpen(offsetFraction: Float, velocityWidthsPerSecond: Float): Boolean = when {
+    velocityWidthsPerSecond > FLING_FRACTION_PER_SECOND -> true
+    velocityWidthsPerSecond < -FLING_FRACTION_PER_SECOND -> false
+    else -> offsetFraction > -0.5f
+}
+
+/**
+ * Detects an unconsumed horizontal drag. Vertical intent abandons the gesture before
+ * anything is consumed, so nested vertical scrolling keeps working. Once claimed, every
+ * move is consumed and forwarded immediately (no animation).
+ */
+private suspend fun PointerInputScope.detectHorizontalDrag(
+    pass: PointerEventPass,
+    abandonIfConsumed: Boolean,
+    /** +1 claims rightward drags, -1 claims leftward drags. */
+    direction: Float,
+    enabled: () -> Boolean,
+    canStart: (Offset) -> Boolean,
+    onStart: suspend () -> Unit,
+    onDrag: suspend (Float) -> Unit,
+    onEnd: (Float) -> Unit,
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
+        if (!enabled() || !canStart(down.position)) return@awaitEachGesture
+
+        val tracker = VelocityTracker()
+        tracker.addPointerInputChange(down)
+        val slop = viewConfiguration.touchSlop
+        var totalX = 0f
+        var totalY = 0f
+        var started = false
+        var finished = false
+
+        try {
+            while (true) {
+                val event = awaitPointerEvent(pass)
+                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+
+                if (!change.pressed) {
+                    tracker.addPointerInputChange(change)
+                    finished = true
+                    if (started) onEnd(tracker.calculateVelocity().x)
+                    break
+                }
+                // A second finger means an app-level gesture (e.g. a pinch); do not own it.
+                if (event.changes.count { it.pressed } > 1) {
+                    finished = true
+                    if (started) onEnd(tracker.calculateVelocity().x)
+                    break
+                }
+                tracker.addPointerInputChange(change)
+
+                val dx = change.positionChange().x
+                val dy = change.positionChange().y
+
+                if (!started) {
+                    // A child (text field, scroller) already owns the gesture.
+                    if (abandonIfConsumed && change.isConsumed) break
+                    totalX += dx
+                    totalY += dy
+                    if (abs(totalY) > slop && abs(totalY) >= abs(totalX)) break
+                    if (abs(totalX) > slop) {
+                        // Wrong direction: leave it to the child, consuming nothing.
+                        if (totalX * direction <= 0f) break
+                        started = true
+                        onStart()
+                        change.consume()
+                        // Apply the movement accumulated before touch slop so the sheet
+                        // stays glued to the finger instead of lagging by the slop.
+                        onDrag(totalX)
+                    }
+                } else {
+                    change.consume()
+                    onDrag(dx)
+                }
+            }
+        } finally {
+            // The gesture can be cancelled outright (e.g. the system claims edge back);
+            // never leave the state stuck in "dragging".
+            if (started && !finished) {
+                finished = true
+                onEnd(tracker.calculateVelocity().x)
+            }
+        }
+    }
+}

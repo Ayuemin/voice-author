@@ -277,6 +277,29 @@ class AuthorViewModel(application: Application) : AndroidViewModel(application) 
             value.save(app); preferences = value
         } catch (_: Exception) { error = "Не удалось сохранить настройки или ключ" }
     }
+    var pageImageBusy by mutableStateOf(false); private set
+    fun importPageImage(uri: android.net.Uri) {
+        if (pageImageBusy) return
+        pageImageBusy = true
+        viewModelScope.launch {
+            try {
+                val result = PageImageStore.importImage(app, uri)
+                val image = result.getOrElse { failure ->
+                    if (failure is CancellationException) throw failure
+                    error = "Не удалось открыть изображение. Выбери другой файл."; return@launch
+                }
+                val old = preferences.pageArtwork.customImagePath
+                savePreferences(preferences.copy(pageArtwork = preferences.pageArtwork.copy(customImagePath = image), customPage = true))
+                val unused = if (preferences.pageArtwork.customImagePath == image) old else image
+                if (unused != null) withContext(Dispatchers.IO) { PageImageStore.delete(app, unused) }
+            } finally { pageImageBusy = false }
+        }
+    }
+    fun removePageImage() {
+        val image = preferences.pageArtwork.customImagePath ?: return
+        savePreferences(preferences.copy(pageArtwork = preferences.pageArtwork.copy(customImagePath = null), customPage = false))
+        if (preferences.pageArtwork.customImagePath == null) viewModelScope.launch(Dispatchers.IO) { PageImageStore.delete(app, image) }
+    }
     fun apiKey(): String = try { secretStore.get() } catch (_: Exception) { error = "Ключ недоступен. Введи его заново."; "" }
     fun correct(start: Int? = null, end: Int? = null) {
         val book = current ?: return

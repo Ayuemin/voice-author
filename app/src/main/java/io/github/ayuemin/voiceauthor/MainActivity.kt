@@ -10,6 +10,13 @@ import android.speech.SpeechRecognizer
 import android.view.WindowManager
 import android.widget.TextView
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -54,8 +61,13 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             val dark = when (author.preferences.theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
-            val colors = if (dark) darkColorScheme(primary = Color(0xFFE4B5A4), background = Color(0xFF27231F), surface = Color(0xFF302A25), onBackground = Color(0xFFEDE4D9), onSurface = Color(0xFFEDE4D9), surfaceVariant = Color(0xFF433930), onSurfaceVariant = Color(0xFFCBBDAE), outline = Color(0xFFB6A28F))
-            else lightColorScheme(primary = Color(0xFF985D4E), background = Color(0xFFFAF7F1), surface = Color(0xFFFAF7F1), onBackground = Color(0xFF352822), onSurface = Color(0xFF352822), surfaceVariant = Color(0xFFEEE4DB), onSurfaceVariant = Color(0xFF796457), outline = Color(0xFFB7A394))
+            val colors = remember(dark) { workspaceColors(dark) }
+            DisposableEffect(dark) {
+                val transparent = android.graphics.Color.TRANSPARENT
+                val bars = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, 0x66000000)
+                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                onDispose { }
+            }
             MaterialTheme(colorScheme = colors) {
                 DisposableEffect(author.capture) {
                     if (author.capture == SpeechState.RECORDING) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -80,6 +92,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val editor = remember(vm.current?.id) { EditorActions() }
+    val drawer = rememberLibraryDrawerState()
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.startCapture() else vm.microphoneDenied() }
     fun requestMicrophone() {
         vm.reading = false
@@ -111,26 +124,32 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
             try { withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(snapshot.toByteArray(Charsets.UTF_8)) } }; vm.error = "Журнал диагностики экспортирован" } catch (_: Exception) { vm.error = "Не удалось записать файл журнала" }
         }
     }
+    fun backFromPanel() { vm.panel = if (vm.panel.startsWith("settings/")) "settings" else "" }
+    val settingsPage = vm.panel == "settings" || vm.panel.startsWith("settings/")
     BackHandler(enabled = vm.panel.isNotEmpty() || vm.current != null) {
-        when { vm.panel.isNotEmpty() -> vm.panel = ""; vm.reading -> vm.reading = false; else -> vm.library() }
+        when { vm.panel.isNotEmpty() -> backFromPanel(); vm.reading -> vm.reading = false; else -> vm.library() }
     }
+    Box(Modifier.fillMaxSize()) {
+    LibraryDrawer(drawer, gesturesEnabled = vm.current != null && vm.panel.isEmpty() && confirm.isEmpty(), sheetContent = {
+        Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+            LibraryHeader(onSettings = { drawer.close(); vm.panel = "settings" }, onClose = { drawer.close() })
+            Library(vm, Modifier.weight(1f), onSelected = { drawer.close() })
+        }
+    }) {
     Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
             if (vm.current == null) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text("Голосовой автор", fontFamily = FontFamily.Serif, fontSize = 25.sp); Text("Твои тексты · на устройстве", style = MaterialTheme.typography.labelSmall) }
-                    IconButton(onClick = { vm.panel = "settings" }, modifier = Modifier.semantics { contentDescription = "Настройки" }) { Text("⚙", fontSize = 22.sp) }
-                }
+                LibraryHeader(onSettings = { vm.panel = "settings" })
                 if (vm.error.isNotBlank()) Notice(vm)
                 Library(vm, Modifier.weight(1f))
             } else {
                 Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = vm::library, modifier = Modifier.semantics { contentDescription = "Библиотека" }) { Text("‹", fontSize = 30.sp) }
+                    IconButton(onClick = { drawer.open() }, modifier = Modifier.semantics { contentDescription = "Библиотека" }) { WorkspaceGlyph(WorkspaceIcon.Library) }
                     Column(Modifier.weight(1f).clickable { rename = vm.current?.title.orEmpty(); confirm = "rename" }) {
                         Text(vm.current?.title.orEmpty(), maxLines = 1, style = MaterialTheme.typography.titleSmall)
                         Text(vm.saveStatus, style = MaterialTheme.typography.labelSmall)
                     }
-                    IconButton(onClick = { vm.reading = !vm.reading }, modifier = Modifier.semantics { contentDescription = if (vm.reading) "Редактирование" else "Чтение" }) { Text(if (vm.reading) "✎" else "▤", fontSize = 22.sp) }
+                    IconButton(onClick = { vm.reading = !vm.reading }, modifier = Modifier.semantics { contentDescription = if (vm.reading) "Редактирование" else "Чтение" }) { WorkspaceGlyph(if (vm.reading) WorkspaceIcon.Edit else WorkspaceIcon.Book) }
                     Box {
                         IconButton(onClick = { overflow = true }, modifier = Modifier.semantics { contentDescription = "Меню" }) { Text("⋮", fontSize = 28.sp) }
                         DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
@@ -144,7 +163,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                 }
                 HorizontalDivider(thickness = .5.dp, color = MaterialTheme.colorScheme.outline.copy(alpha = .3f))
                 if (vm.error.isNotBlank()) Notice(vm)
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                PageBackdrop(vm.preferences.activeArtwork(), Modifier.weight(1f).fillMaxWidth()) {
                     key(vm.current?.id) {
                         if (vm.reading) Reader(vm, Modifier.fillMaxSize()) else MechanismEditor(vm, editor, Modifier.fillMaxSize())
                     }
@@ -170,11 +189,12 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
             }
         }
     }
-    if (vm.panel.isNotEmpty()) ModalBottomSheet(onDismissRequest = { vm.panel = "" }) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(.90f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding()) {
-            Row(verticalAlignment = Alignment.CenterVertically) { Text(panelTitle(vm.panel), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f)); TextButton(onClick = { vm.panel = "" }) { Text("Закрыть") } }
-            when (vm.panel) {
-                "settings" -> SettingsPanel(vm)
+    }
+    val renderPanel: @Composable (String) -> Unit = { page ->
+            when (page) {
+                "settings" -> WorkspaceSettingsHome { route -> vm.panel = "settings/$route" }
+                "appearance" -> AppearanceSettings(vm)
+                "correction" -> CorrectionSettingsPanel(vm)
                 "diagnostics" -> DiagnosticsPanel(vm, onExport = { vm.prepareDiagnosticsExport(); diagnosticsFile.launch("voice-author-diagnostics.txt") }, onCopy = { clipboard.setText(AnnotatedString(vm.diagnosticsExportText())); vm.error = "Журнал диагностики скопирован" })
                 "licenses" -> {
                     Text("Лицензии компонентов не назначают лицензию исходникам самого приложения.")
@@ -201,14 +221,40 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                 "export" -> {
                     Text("Экспорт не содержит статусов, ключей, истории и служебных ID.")
                     Toggle("Сохранять авторские пометки", vm.preferences.includeNotes) { vm.savePreferences(vm.preferences.copy(includeNotes = it)) }
+                    if (vm.current != null) {
                     Button(onClick = { vm.prepareExport(false); markdown.launch("${vm.current?.title ?: "document"}.md") }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить Markdown") }
                     OutlinedButton(onClick = { vm.prepareExport(true); plain.launch("${vm.current?.title ?: "document"}.txt") }, modifier = Modifier.fillMaxWidth()) { Text("Сохранить TXT") }
                     TextButton(onClick = { clipboard.setText(AnnotatedString(vm.exportText())); vm.error = "Текст скопирован" }) { Text("Копировать Markdown") }
                     TextButton(onClick = { clipboard.setText(AnnotatedString(vm.exportText(true))); vm.error = "Текст скопирован" }) { Text("Копировать TXT") }
                     TextButton(onClick = { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_TEXT, vm.exportText()), "Поделиться текстом")) }) { Text("Поделиться через Android") }
+                    } else Text("Открой документ, чтобы выгрузить его текст.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+    }
+    if (settingsPage) {
+        val route = vm.panel.removePrefix("settings/")
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { backFromPanel() }, modifier = Modifier.semantics { contentDescription = "Назад" }) { WorkspaceGlyph(WorkspaceIcon.Back) }
+                    Text(panelTitle(route), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.headlineSmall)
+                }
+                if (vm.error.isNotBlank()) Notice(vm)
+                AnimatedContent(route, Modifier.fillMaxWidth().weight(1f), transitionSpec = {
+                    fadeIn(tween(160)) togetherWith fadeOut(tween(100))
+                }, label = "settings page") { page ->
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        renderPanel(page)
+                    }
                 }
             }
         }
+    } else if (vm.panel.isNotEmpty()) ModalBottomSheet(onDismissRequest = { vm.panel = "" }) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.90f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp).imePadding()) {
+            Row(verticalAlignment = Alignment.CenterVertically) { Text(panelTitle(vm.panel), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f)); TextButton(onClick = { vm.panel = "" }) { Text("Закрыть") } }
+            renderPanel(vm.panel)
+        }
+    }
     }
     when (confirm) {
         "system-network" -> AlertDialog(onDismissRequest = { confirm = "" }, title = { Text("Системное распознавание") }, text = { Text("Выбранный Android/Google-сервис может передавать звук в сеть. Его локальность и длительность сеанса зависят от ОС. Приложение не сохраняет исходное аудио этого сервиса. Локальный Vosk и on-device — отдельные профили.") }, confirmButton = { TextButton(onClick = { confirm = ""; if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startCapture() else permission.launch(Manifest.permission.RECORD_AUDIO) }) { Text("Разрешить этот сеанс") } }, dismissButton = { TextButton(onClick = { confirm = "" }) { Text("Отмена") } })
@@ -220,17 +266,28 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
 
 @Composable private fun Notice(vm: AuthorViewModel) { Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) { Text(vm.error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall); IconButton(onClick = vm::clearError) { Text("×") } } }
 
-@Composable private fun Library(vm: AuthorViewModel, modifier: Modifier) {
+@Composable private fun LibraryHeader(onSettings: () -> Unit, onClose: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (onClose != null) IconButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "Закрыть библиотеку" }) { WorkspaceGlyph(WorkspaceIcon.Back) }
+        Text("Библиотека", fontFamily = FontFamily.Serif, fontSize = 26.sp, modifier = Modifier.weight(1f).padding(start = 8.dp))
+        IconButton(onClick = onSettings, modifier = Modifier.semantics { contentDescription = "Настройки" }) { WorkspaceGlyph(WorkspaceIcon.Settings) }
+    }
+}
+
+@Composable private fun Library(vm: AuthorViewModel, modifier: Modifier, onSelected: () -> Unit = {}) {
     var query by remember { mutableStateOf("") }
     Column(modifier.padding(horizontal = 20.dp)) {
-        Button(onClick = vm::create, enabled = !vm.loading, modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("new-document")) { Text("Новый документ") }
-        OutlinedTextField(query, { query = it }, label = { Text("Поиск по названию и тексту") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+        OutlinedTextField(query, { query = it }, placeholder = { Text("Поиск по документам") }, leadingIcon = { WorkspaceGlyph(WorkspaceIcon.Search) },
+            modifier = Modifier.fillMaxWidth().testTag("library-search"), singleLine = true, shape = RoundedCornerShape(16.dp))
         if (vm.loading) CircularProgressIndicator(Modifier.padding(20.dp))
         if (!vm.loading && vm.books.isEmpty()) Text("Здесь будут твои тексты. Выбери STT-профиль в настройках или начни с клавиатуры.", Modifier.padding(vertical = 24.dp), fontFamily = FontFamily.Serif)
         val list = vm.books.filter { it.title.contains(query, true) || it.document.text.contains(query, true) }.sortedByDescending { it.updatedAt }
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             itemsIndexed(list, key = { _, book -> book.id }) { index, book ->
-                Column(Modifier.fillMaxWidth().clickable { vm.open(book) }.testTag("document-row-$index").padding(vertical = 16.dp)) {
+                Column(Modifier.fillMaxWidth().clickable(enabled = !vm.isRecording) {
+                    if (vm.current?.id != book.id) vm.open(book)
+                    onSelected()
+                }.testTag("document-row-$index").padding(vertical = 16.dp)) {
                     Text(book.title, fontFamily = FontFamily.Serif, fontSize = 21.sp)
                     Text(book.document.text.replace('\n', ' ').take(110).ifBlank { "Пустой документ" }, maxLines = 2, style = MaterialTheme.typography.bodySmall)
                     Text("${formatDate(book.updatedAt)} · ${if (book.document.correctionSnapshot().isEmpty()) "сохранён" else "черновик"}", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 6.dp))
@@ -238,40 +295,40 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                 HorizontalDivider(thickness = .5.dp)
             }
         }
+        Button(onClick = { vm.create(); onSelected() }, enabled = !vm.loading && !vm.isRecording,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("new-document")) {
+            WorkspaceGlyph(WorkspaceIcon.Plus); Spacer(Modifier.width(6.dp)); Text("Новый документ")
+        }
     }
 }
 
 @Composable private fun Reader(vm: AuthorViewModel, modifier: Modifier) {
     val context = LocalContext.current
     val markwon = remember { Markwon.create(context) }
-    val ink = MaterialTheme.colorScheme.onBackground.toArgb()
-    Box(modifier.testTag("reading").verticalScroll(rememberScrollState()).padding(24.dp)) {
-        AndroidView(factory = { TextView(it).apply { setTextIsSelectable(true); setPadding(0, 0, 0, 0) } }, update = { view -> view.setTextColor(ink); view.textSize = vm.preferences.fontSize; view.setLineSpacing(0f, vm.preferences.lineHeight); view.typeface = android.graphics.Typeface.create(if (vm.preferences.font == "sans") "sans-serif" else if (vm.preferences.font == "mono") "monospace" else "serif", android.graphics.Typeface.NORMAL); markwon.setMarkdown(view, vm.text) })
+    val ink = LocalPageInk.current.toArgb()
+    val prefs = vm.preferences
+    val typeface = remember(prefs.font) { PageFonts.androidTypeface(context, prefs.font) }
+    Box(modifier.testTag("reading").verticalScroll(rememberScrollState()).padding(horizontal = prefs.pageMargins.dp, vertical = 24.dp)) {
+        AndroidView(factory = { TextView(it).apply { setTextIsSelectable(true); setPadding(0, 0, 0, 0) } }, update = { view ->
+            view.setTextColor(ink)
+            view.setLinkTextColor(ink)
+            view.textSize = prefs.fontSize + prefs.readingSizeAdjustment
+            view.setLineSpacing(0f, prefs.lineHeight)
+            view.typeface = typeface
+            markwon.setMarkdown(view, vm.text)
+        })
     }
 }
 
 @Composable private fun Toggle(label: String, checked: Boolean, change: (Boolean) -> Unit) { Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) { Text(label, Modifier.weight(1f)); Switch(checked, change) } }
 @OptIn(ExperimentalLayoutApi::class) @Composable private fun FlowButtons(labels: List<String>, action: (String) -> Unit) { FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { labels.forEach { label -> OutlinedButton(onClick = { action(label) }) { Text(label) } } } }
-private fun panelTitle(value: String) = when (value) { "settings" -> "Настройки"; "models" -> "STT и модели"; "format" -> "Форматирование"; "history" -> "История версий"; "suggestions" -> "Замечания"; "export" -> "Экспорт"; "audio" -> "Исходное аудио"; "licenses" -> "Компоненты и лицензии"; "diagnostics" -> "Диагностика"; else -> "" }
+private fun panelTitle(value: String) = when (value) { "settings" -> "Настройки"; "appearance" -> "Оформление"; "correction" -> "Корректор и промпты"; "models" -> "Диктовка и модели"; "format" -> "Форматирование"; "history" -> "История версий"; "suggestions" -> "Замечания"; "export" -> "Экспорт"; "audio" -> "Исходное аудио"; "licenses" -> "Компоненты и лицензии"; "diagnostics" -> "Диагностика"; else -> "" }
 private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(value))
 
-@Composable private fun SettingsPanel(vm: AuthorViewModel) {
+@Composable private fun CorrectionSettingsPanel(vm: AuthorViewModel) {
     var p by remember { mutableStateOf(vm.preferences) }
     var key by remember { mutableStateOf(vm.apiKey()) }
-    Text("Оформление", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-    FlowButtons(listOf("Светлая", "Тёмная", "Системная")) { p = p.copy(theme = when (it) { "Светлая" -> "light"; "Тёмная" -> "dark"; else -> "system" }) }
-    Text("Тема: ${p.theme} · размер ${p.fontSize.toInt()} sp")
-    Slider(p.fontSize, { p = p.copy(fontSize = it) }, valueRange = 14f..34f)
-    Text("Межстрочный интервал: ${"%.2f".format(p.lineHeight)}")
-    Slider(p.lineHeight, { p = p.copy(lineHeight = it) }, valueRange = 1.2f..2.2f)
-    FlowButtons(listOf("Книжный", "Без засечек", "Моно")) { p = p.copy(font = when (it) { "Без засечек" -> "sans"; "Моно" -> "mono"; else -> "serif" }) }
-    Toggle("Анимация каретки", p.animation) { p = p.copy(animation = it) }
-    Text("Настройка уменьшенных движений ОС также учитывается. IME composing и большие вставки не задерживаются ради эффекта.", style = MaterialTheme.typography.bodySmall)
-    Toggle("Хранить исходное аудио Vosk", p.saveAudio) { p = p.copy(saveAudio = it) }
-    Text("Выключение относится к будущим сеансам, не удаляет уже сохранённый звук. Системный STT не предоставляет приложению исходное аудио.", style = MaterialTheme.typography.bodySmall)
-    Button(onClick = { vm.savePreferences(p, key); vm.panel = "models" }, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) { Text("Сохранить и выбрать STT") }
-    HorizontalDivider()
-    Text("Косметический корректор · HTTPS", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+    Text("Косметический корректор · HTTPS", style = MaterialTheme.typography.titleMedium)
     OutlinedTextField(p.endpoint, { p = p.copy(endpoint = it) }, label = { Text("Base URL, например https://host/v1") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
     OutlinedTextField(p.correctionModel, { p = p.copy(correctionModel = it) }, label = { Text("Модель корректора") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
     OutlinedTextField(key, { key = it }, label = { Text("API-ключ · Android Keystore") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(), singleLine = true)
@@ -289,11 +346,9 @@ private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Lo
     OutlinedTextField(p.technicalWords, { p = p.copy(technicalWords = it) }, label = { Text("Технические термины · слово=написание") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
     Text("Словари защищают ответ корректора. Свободная Vosk-диктовка не ограничивается списком слов; переобучение и принудительная подмена терминов не выполняются.", style = MaterialTheme.typography.bodySmall)
     Text("Данные провайдера хранятся только здесь. Ключ шифруется AES-GCM; резервное копирование приложения отключено. Запросы — только по действию. HTTP endpoint в этой сборке запрещён.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
-    Button(onClick = { vm.savePreferences(p, key); vm.panel = "" }, modifier = Modifier.fillMaxWidth().testTag("save-settings")) { Text("Сохранить настройки") }
+    Button(onClick = { vm.savePreferences(p, key); vm.panel = "settings" }, modifier = Modifier.fillMaxWidth().testTag("save-settings")) { Text("Сохранить настройки") }
     TextButton(onClick = { vm.savePreferences(p, key); vm.testConnection() }) { Text("Проверить GET /models (без текста)") }
     if (vm.connectionStatus.isNotBlank()) Text(vm.connectionStatus)
-    TextButton(onClick = { vm.panel = "licenses" }) { Text("Компоненты и лицензии") }
-    TextButton(onClick = { vm.refreshDiagnostics(); vm.panel = "diagnostics" }) { Text("Диагностика") }
 }
 
 @Composable private fun DiagnosticsPanel(vm: AuthorViewModel, onExport: () -> Unit, onCopy: () -> Unit) {
@@ -322,6 +377,10 @@ private fun formatDate(value: Long): String = SimpleDateFormat("dd.MM HH:mm", Lo
 }
 
 @Composable private fun ModelsPanel(vm: AuthorViewModel, onImport: () -> Unit, onTest: () -> Unit) {
+    Toggle("Хранить исходное аудио локальной диктовки", vm.preferences.saveAudio) {
+        vm.savePreferences(vm.preferences.copy(saveAudio = it))
+    }
+    Text("Применяется к будущим сеансам Vosk и GigaAM. Системное распознавание не сохраняет исходный звук.", style = MaterialTheme.typography.bodySmall)
     val context = LocalContext.current
     var url by remember { mutableStateOf("") }
     var sha by remember { mutableStateOf("") }
