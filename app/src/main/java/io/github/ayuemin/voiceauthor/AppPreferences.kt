@@ -1,6 +1,7 @@
 package io.github.ayuemin.voiceauthor
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class AppPreferences(
@@ -15,8 +16,14 @@ data class AppPreferences(
     val pageMargins: Float = 24f,
     val customPage: Boolean = false,
     val readingSizeAdjustment: Float = 0f,
+    val networkEditorEnabled: Boolean = false,
+    val editorSystemPrompt: String = "",
+    val publicationTreeUri: String = "",
+    val knowledgeMaterialIds: List<String> = emptyList(),
 ) {
     fun protectedWords(): List<String> = (authorWords.lines() + technicalWords.lines().flatMap { it.split('=') }).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    /** Trimmed, duplicate-free selection in author order; repeated saves therefore write byte-identical JSON. */
+    fun normalizedKnowledgeMaterialIds(): List<String> = knowledgeMaterialIds.map { it.trim() }.filter { it.isNotBlank() }.distinct()
     fun save(context: Context) {
         val json = JSONObject().apply {
             put("theme", theme); put("fontSize", fontSize); put("lineHeight", lineHeight); put("font", font)
@@ -27,6 +34,8 @@ data class AppPreferences(
             put("pageZoom", pageArtwork.zoom.toDouble()); put("pageX", pageArtwork.offsetX.toDouble()); put("pageY", pageArtwork.offsetY.toDouble())
             put("pageLightScrim", pageArtwork.lightScrim.toDouble()); put("pageDarkScrim", pageArtwork.darkScrim.toDouble())
             put("pageMargins", pageMargins.toDouble()); put("customPage", customPage); put("readingSizeAdjustment", readingSizeAdjustment.toDouble())
+            put("networkEditorEnabled", networkEditorEnabled); put("editorSystemPrompt", editorSystemPrompt); put("publicationTreeUri", publicationTreeUri)
+            put("knowledgeMaterialIds", JSONArray(normalizedKnowledgeMaterialIds()))
         }
         check(context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putString("json", json.toString()).commit()) { "Настройки не сохранены" }
     }
@@ -46,7 +55,17 @@ data class AppPreferences(
                 pageMargins = j.optDouble("pageMargins", 24.0).toFloat().coerceIn(12f, 44f),
                 customPage = j.optBoolean("customPage", false),
                 readingSizeAdjustment = j.optDouble("readingSizeAdjustment", 0.0).toFloat().coerceIn(0f, 12f),
+                networkEditorEnabled = j.optBoolean("networkEditorEnabled", false),
+                editorSystemPrompt = j.optString("editorSystemPrompt"),
+                publicationTreeUri = j.optString("publicationTreeUri"),
+                knowledgeMaterialIds = readKnowledgeMaterialIds(j),
             )
+        }
+
+        private fun readKnowledgeMaterialIds(j: JSONObject): List<String> {
+            val array = j.optJSONArray("knowledgeMaterialIds") ?: return emptyList()
+            return (0 until array.length()).map { array.optString(it) }
+                .map { it.trim() }.filter { it.isNotBlank() }.distinct()
         }
     }
 }

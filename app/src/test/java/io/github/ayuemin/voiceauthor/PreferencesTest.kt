@@ -50,4 +50,56 @@ class PreferencesTest {
             assertTrue(AppPreferences.read(context).protectedWords().contains("Hermes"))
         } finally { context.getSharedPreferences("settings", 0).edit().clear().commit() }
     }
+
+    @Test fun legacySettingsGainDisabledNetworkEditorAndTypedEmptyDefaults() {
+        val context = RuntimeEnvironment.getApplication()
+        val preferences = context.getSharedPreferences("settings", 0)
+        preferences.edit().putString("json", """{"userPrompt":"Учитывай паузы","suggestionPrompt":"Отмечай оговорки"}""").commit()
+        try {
+            val migrated = AppPreferences.read(context)
+            assertFalse(migrated.networkEditorEnabled)
+            assertEquals("", migrated.editorSystemPrompt)
+            assertEquals("", migrated.publicationTreeUri)
+            assertEquals(emptyList<String>(), migrated.knowledgeMaterialIds)
+            assertEquals("Учитывай паузы", migrated.userPrompt)
+            assertEquals("Отмечай оговорки", migrated.suggestionPrompt)
+        } finally { preferences.edit().clear().commit() }
+    }
+
+    @Test fun networkEditorPublicationAndKnowledgePersistBackwardCompatible() {
+        val context = RuntimeEnvironment.getApplication()
+        val preferences = context.getSharedPreferences("settings", 0)
+        preferences.edit().clear().commit()
+        try {
+            AppPreferences().save(context)
+            assertFalse(AppPreferences.read(context).networkEditorEnabled)
+            val p = AppPreferences(
+                networkEditorEnabled = true,
+                editorSystemPrompt = "Правь смысл, не стиль",
+                publicationTreeUri = "content://com.android.externalstorage.documents/tree/primary%3APublications",
+                knowledgeMaterialIds = listOf("mat-2", "mat-1"),
+            )
+            p.save(context)
+            val reloaded = AppPreferences.read(context)
+            assertTrue(reloaded.networkEditorEnabled)
+            assertEquals("Правь смысл, не стиль", reloaded.editorSystemPrompt)
+            assertEquals(p.publicationTreeUri, reloaded.publicationTreeUri)
+            assertEquals(listOf("mat-2", "mat-1"), reloaded.knowledgeMaterialIds)
+        } finally { preferences.edit().clear().commit() }
+    }
+
+    @Test fun knowledgeIdsAreNormalizedAndJsonIsDeterministic() {
+        val context = RuntimeEnvironment.getApplication()
+        val preferences = context.getSharedPreferences("settings", 0)
+        preferences.edit().clear().commit()
+        try {
+            AppPreferences(knowledgeMaterialIds = listOf(" mat-2 ", "", "mat-1", "mat-2")).save(context)
+            val firstJson = preferences.getString("json", null)
+            val reloaded = AppPreferences.read(context)
+            assertEquals(listOf("mat-2", "mat-1"), reloaded.knowledgeMaterialIds)
+            assertEquals(listOf("mat-2", "mat-1"), reloaded.normalizedKnowledgeMaterialIds())
+            reloaded.save(context)
+            assertEquals(firstJson, preferences.getString("json", null))
+        } finally { preferences.edit().clear().commit() }
+    }
 }
