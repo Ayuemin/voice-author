@@ -207,7 +207,7 @@ class EditorOutboxStoreTest {
             assertNull(loaded.outboxAwaitingProviderConfirmation("gated", fingerprint))
 
             // Only an explicit bind / queue move makes the old queue sendable to the new provider.
-            assertTrue(loaded.bindAllOutboxProviders(otherFingerprint))
+            assertEquals(listOf("op-1", "op-2"), loaded.bindAllOutboxProviders(otherFingerprint))
             assertEquals("op-1", loaded.nextOutboxOperation("gated", otherFingerprint)?.id)
             assertNull(loaded.nextOutboxOperation("gated", fingerprint))
 

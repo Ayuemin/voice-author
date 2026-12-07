@@ -47,7 +47,7 @@ class SemanticEditorClientTest {
         }
     }
 
-    private fun lastMessages(server: MockWebServer): (system: String, user: JSONObject) {
+    private fun lastMessages(server: MockWebServer): Pair<String, JSONObject> {
         val recorded = server.takeRequest()
         val messages = JSONObject(recorded.body.readUtf8()).getJSONArray("messages")
         return messages.getJSONObject(0).getString("content") to

@@ -67,11 +67,12 @@ class NotebookWriterTest {
         }
         runBlocking(Dispatchers.Default) {
             val generations = (1..12).map { writer.generation("doc") }
-            generations.forEach { generation ->
+            val submissions = generations.map { generation ->
                 launch {
                     writer.submit("doc", generation) { snapshot("doc", generation.toString()) }
                 }
-            }.apply { forEach { it.join() } }
+            }
+            submissions.forEach { it.join() }
         }
 
         assertEquals(1, maxActive)
