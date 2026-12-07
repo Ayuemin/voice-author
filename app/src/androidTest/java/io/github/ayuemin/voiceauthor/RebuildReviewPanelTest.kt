@@ -114,7 +114,7 @@ class RebuildReviewPanelTest {
         compose.onNodeWithTag("rebuild-question-counter").assertTextEquals("1 из 2")
         compose.onNodeWithText("О чём a?").assertExists()
         // Deferred questions stay visible in the open/deferred navigation.
-        compose.onNodeWithText("Дальше").performClick()
+        compose.onNodeWithText("Дальше").performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag("rebuild-question-counter").assertTextEquals("2 из 2")
         compose.onNodeWithText("О чём b?").assertExists()
         compose.onNodeWithTag("rebuild-question-status").assertTextEquals("Отложен")
@@ -130,7 +130,8 @@ class RebuildReviewPanelTest {
         assertEquals("b" to "второй", answered)
         compose.onNodeWithTag("rebuild-question-defer").performClick()
         assertEquals("b", deferred)
-        compose.onNodeWithText("Назад").performClick()
+        // Semantics actions, not coordinate taps: dismissing the IME relayouts the panel.
+        compose.onNodeWithText("Назад").performSemanticsAction(SemanticsActions.OnClick)
         compose.onNodeWithTag("rebuild-question-counter").assertTextEquals("1 из 2")
     }
 

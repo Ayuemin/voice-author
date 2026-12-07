@@ -168,8 +168,9 @@ class EditorFlowTest {
     }
 
     /**
-     * The compact editor strip always shows the queue and one explicit send action, and a rebuild
-     * entry never appears without a pending attempt. Nothing on the strip applies text by itself.
+     * The compact editor strip always shows the queue and one explicit send action. The rebuild entry
+     * opens the review route; nothing on the strip and nothing on that route applies text by itself
+     * unless a stored attempt exists, so a fresh document shows no pending rebuild bar.
      */
     @Test fun editorStripOffersOneExplicitSendAndNoRebuildWithoutAnAttempt() {
         compose.waitUntil(10000) { !compose.activity.author.loading }
@@ -179,7 +180,7 @@ class EditorFlowTest {
         compose.onNodeWithText("Отправить правку").assertDoesNotExist()
         compose.onNodeWithTag("rebuild-pending").assertDoesNotExist()
         compose.onNodeWithContentDescription("Меню").performClick()
-        compose.onNodeWithText("Переделка статьи").assertIsNotEnabled()
+        compose.onNodeWithText("Переделка статьи").assertIsEnabled()
     }
 }
 
