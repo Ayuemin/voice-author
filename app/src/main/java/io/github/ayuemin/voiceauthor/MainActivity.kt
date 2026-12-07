@@ -54,6 +54,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 class MainActivity : ComponentActivity() {
     val author: AuthorViewModel by viewModels()
@@ -93,12 +94,68 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
     val clipboard = LocalClipboardManager.current
     val editor = remember(vm.current?.id) { EditorActions() }
     val drawer = rememberLibraryDrawerState()
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) vm.startCapture() else vm.microphoneDenied() }
+    // A start blocked on the system confirmation or the permission prompt; it runs with the same
+    // already-resolved target once allowed. Held in a remembered slot because the launcher's result
+    // can arrive after a recomposition has reinstalled a plain local.
+    val startBlocked = remember { arrayOfNulls<(() -> Unit)>(1) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val blocked = startBlocked[0]
+        startBlocked[0] = null
+        if (granted && blocked != null) blocked() else vm.microphoneDenied()
+    }
+    /**
+     * Starts [mode] with a destination already resolved by the caller ([target] `null` means the
+     * document end). The system confirmation asks no target, so it is passed in instead of being
+     * resolved here and consumed by a session that would never start.
+     */
+    fun requestCapture(mode: CaptureMode, target: UserCaretTarget?) {
+        val start = { vm.tapCapture(mode, target?.start, target?.end) }
+        startBlocked[0] = start
+        when {
+            vm.reading -> scope.launch { vm.reading = false }
+            vm.preferences.profile.startsWith("android-system") -> confirm = "system-network"
+            context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED -> start()
+            else -> permission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    /**
+     * One tap per capture start: the explicit target is taken once here, and only when this tap
+     * starts a mode that is not the running one — never while a session stops. Dictation needs the
+     * target recorded in the revision it will be inserted into, so it falls back to the document
+     * end once the text has advanced, as [EditorActions.takeCaptureTarget] documents.
+     */
+    fun tapCapture(mode: CaptureMode) {
+        val starting = vm.captureMode != mode
+        requestCapture(mode, if (starting) editor.takeCaptureTarget(requireSameRevision = mode == CaptureMode.DICTATION) else null)
+    }
+    /**
+     * One voice button: stops only a session in this mode that is not already stopping, otherwise
+     * starts or switches through a single [tapCapture]. [EditorActions.takeCaptureTarget] is
+     * one-shot, so a tap that merely stops or re-queues must not take it.
+     */
+    fun voiceButton(mode: CaptureMode) {
+        if (vm.captureMode == mode && !vm.captureTransitioning) vm.stopCapture() else tapCapture(mode)
+    }
+    /**
+     * The document-end dictation, kept for the model test. A tap on a session that already records
+     * dictation stops it, exactly like the labelled button it stands for.
+     */
     fun requestMicrophone() {
-        vm.reading = false
-        if (vm.preferences.profile.startsWith("android-system")) confirm = "system-network"
-        else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startCapture()
-        else permission.launch(Manifest.permission.RECORD_AUDIO)
+        if (vm.captureMode == CaptureMode.DICTATION) voiceButton(CaptureMode.DICTATION) else requestCapture(CaptureMode.DICTATION, null)
+    }
+    // Voice editing is only offered where settings could actually send; T03 wires the request.
+    val commandAvailable = vm.preferences.profile.isNotBlank() &&
+        commandEndpointReady(vm.preferences.endpoint, vm.connectionStatus) && vm.apiKey().isNotBlank()
+    // A command start is also refused once the screen has moved on; no target is taken then. While a
+    // command session runs (stopping included) its own button always stays tappable, like dictation.
+    val commanding = vm.captureMode == CaptureMode.COMMAND
+    val commandStartable = commandAvailable && !vm.reading && !vm.correcting && vm.current != null
+    // T03: one aggregated command is published only after an explicit stop; nothing applies it yet.
+    val completedCommand = remember(vm.pendingCommand) { vm.pendingCommand }
+    val commandNote = when {
+        commandAvailable && completedCommand == null -> ""
+        commandAvailable -> "Правка записана: ${completedCommand?.text?.take(80).orEmpty()}. Применение подключается отдельно; текст не изменён."
+        else -> "Недоступно: нужны настройка правки и сеть"
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) try { val input = context.contentResolver.openInputStream(uri); if (input == null) vm.error = "Файл недоступен" else vm.installModel(input) } catch (_: Exception) { vm.error = "Не удалось открыть пакет" }
@@ -155,8 +212,8 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                         DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
                             // Settings, models and diagnostics have one route: the library header ⚙.
                             // Formatting and suggestions are bottom toolbar buttons in both reading and
-                            // editing, so the menu no longer repeats them. Capture stop stays on the
-                            // existing record button until the new voice toolbar is integrated.
+                            // editing, so the menu no longer repeats them. Voice capture is the labelled
+                            // toolbar group only; nothing here starts or stops a session.
                             DropdownMenuItem(text = { Text("История") }, onClick = { overflow = false; vm.panel = "history" })
                             DropdownMenuItem(text = { Text("Экспорт статьи") }, onClick = { overflow = false; vm.panel = "export" })
                             DropdownMenuItem(text = { Text("Обработать выделение") }, onClick = { overflow = false; selectedCorrection = editor.selection; confirm = "correct-selection" }, enabled = !vm.reading && !editor.selection.collapsed)
@@ -179,7 +236,7 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                 LaunchedEffect(vm.capture, vm.recordingStarted) { while (vm.capture == SpeechState.RECORDING) { elapsed = ((System.currentTimeMillis() - vm.recordingStarted) / 1000).coerceAtLeast(0); delay(1000) } }
                 val rawCount = vm.current?.document?.correctionSnapshot()?.size ?: 0
                 val status = when { vm.capture == SpeechState.LOADING -> "Подготовка распознавания…"; vm.capture == SpeechState.RECORDING -> "● ${elapsed / 60}:${(elapsed % 60).toString().padStart(2, '0')} · ${if (vm.preferences.profile.startsWith("vosk") || vm.preferences.profile in setOf("android-device", "gigaam-v3")) "локально" else "системный сервис · возможна сеть"}"; else -> "${Regex("\\S+").findAll(vm.text).count()} слов · ${vm.text.length} знаков · черновых: $rawCount" }
-                Text(if (vm.partial.isNotBlank()) "Гипотеза: ${vm.partial.take(120)}" else status, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 3.dp), maxLines = 2, style = MaterialTheme.typography.labelSmall)
+                Text(if (vm.partial.isNotBlank()) "Гипотеза: ${vm.partial.take(120)}" else captureStatusLine(vm.captureMode, vm.captureTransitioning, commandNote).ifBlank { status }, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 3.dp), maxLines = 2, style = MaterialTheme.typography.labelSmall)
                 EditorToolbar(
                     correcting = vm.correcting,
                     suggestions = vm.current?.suggestions?.size ?: 0,
@@ -191,7 +248,14 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
                     onSuggestions = { vm.panel = "suggestions" },
                     onNewline = { vm.insertLineBreak() },
                     onParagraph = { vm.insertLineBreak(paragraph = true) },
-                    onRecord = { if (vm.isRecording) vm.stopCapture() else requestMicrophone() },
+                    onRecord = { voiceButton(CaptureMode.DICTATION) },
+                    captureMode = vm.captureMode,
+                    dictateEnabled = !vm.reading && vm.current != null,
+                    commandEnabled = commanding || commandStartable,
+                    commandDisabledReason = if (commandAvailable) "Недоступно: редактор занят или открыто чтение" else "Недоступно: нужны настройка правки и сеть",
+                    onDictate = { voiceButton(CaptureMode.DICTATION) },
+                    // T03 consumes the published draft; nothing is sent or applied here.
+                    onCommand = { if (commanding || commandStartable) voiceButton(CaptureMode.COMMAND) },
                 )
             }
         }
@@ -268,11 +332,53 @@ fun VoiceAuthorApp(vm: AuthorViewModel) {
     }
     }
     when (confirm) {
-        "system-network" -> AlertDialog(onDismissRequest = { confirm = "" }, title = { Text("Системное распознавание") }, text = { Text("Выбранный Android/Google-сервис может передавать звук в сеть. Его локальность и длительность сеанса зависят от ОС. Приложение не сохраняет исходное аудио этого сервиса. Локальный Vosk и on-device — отдельные профили.") }, confirmButton = { TextButton(onClick = { confirm = ""; if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) vm.startCapture() else permission.launch(Manifest.permission.RECORD_AUDIO) }) { Text("Разрешить этот сеанс") } }, dismissButton = { TextButton(onClick = { confirm = "" }) { Text("Отмена") } })
+        // Dismissing the confirmation cancels the start, so its one-shot target is not kept either.
+        "system-network" -> AlertDialog(onDismissRequest = { confirm = ""; startBlocked[0] = null }, title = { Text("Системное распознавание") }, text = { Text("Выбранный Android/Google-сервис может передавать звук в сеть. Его локальность и длительность сеанса зависят от ОС. Приложение не сохраняет исходное аудио этого сервиса. Локальный Vosk и on-device — отдельные профили.") }, confirmButton = { TextButton(onClick = {
+            confirm = ""
+            // The confirmed session starts with the target resolved at tap time. When the slot is
+            // empty (a downgrade after the API-29 prompt) the confirmed start is still dictation.
+            val blocked = startBlocked[0]
+            if (blocked == null) requestMicrophone()
+            else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) blocked()
+            else permission.launch(Manifest.permission.RECORD_AUDIO)
+        }) { Text("Разрешить этот сеанс") } }, dismissButton = { TextButton(onClick = { confirm = ""; startBlocked[0] = null }) { Text("Отмена") } })
         "correct", "correct-selection" -> AlertDialog(onDismissRequest = { confirm = "" }, title = { Text("Отправить текст корректору?") }, text = { Text("${if (confirm == "correct-selection") "Только явно выделенный фрагмент" else "Только необработанная стабильная диктовка"} и небольшой предыдущий контекст уйдут на ${vm.preferences.endpoint.ifBlank { "ещё не настроенный HTTPS API" }}. Звук не передаётся. Возможна плата провайдеру. Лексические правки — только через замечания и твой выбор.") }, confirmButton = { TextButton(onClick = { val selection = selectedCorrection; confirm = ""; if (selection != null && !selection.collapsed) vm.correct(selection.min, selection.max) else vm.correct() }) { Text("Отправить") } }, dismissButton = { TextButton(onClick = { confirm = "" }) { Text("Отмена") } })
         "rename" -> AlertDialog(onDismissRequest = { confirm = "" }, title = { Text("Название документа") }, text = { OutlinedTextField(rename, { rename = it }, singleLine = true) }, confirmButton = { TextButton(onClick = { vm.rename(rename); confirm = "" }) { Text("Сохранить") } }, dismissButton = { TextButton(onClick = { confirm = "" }) { Text("Отмена") } })
         "trash" -> AlertDialog(onDismissRequest = { confirm = "" }, title = { Text("Убрать в корзину?") }, text = { Text("Документ исчезнет из библиотеки. Его файл и аудио останутся в приватном хранилище; автоматического уничтожения нет. В тестовой версии восстановление корзины ещё не имеет UI — при сомнении сначала экспортируй.") }, confirmButton = { TextButton(onClick = { vm.trashCurrent(); confirm = "" }) { Text("В корзину") } }, dismissButton = { TextButton(onClick = { confirm = "" }) { Text("Отмена") } })
     }
+}
+
+/**
+ * The one-shot caret/range a start was tapped with, resolved into the request shape T03 needs. A
+ * stale or out-of-document target leaves the command to the document end, exactly like dictation.
+ */
+internal fun CommandDraft?.explicitTarget(documentId: String, revision: Long, text: String): EditorTarget? {
+    val draft = this ?: return null
+    val start = draft.selectionStart ?: return null
+    val end = draft.selectionEnd ?: start
+    val target = UserCaretTarget(documentId, revision, start, end)
+    if (!target.isWithin(text.length) || start == end) return null
+    return EditorTarget(start, end, text.substring(start, end))
+}
+
+/**
+ * True only for settings that could actually send a voice edit: an HTTPS endpoint and the separate
+ * editor model configured, a connection test that did not fail, and a stored key. A failed test and
+ * a still unverified endpoint keep the command disabled rather than offering a button that cannot work.
+ */
+internal fun commandEndpointReady(endpoint: String, connectionStatus: String): Boolean {
+    val url = runCatching { endpoint.trimEnd('/').removeSuffix("/chat/completions").toHttpUrl() }.getOrNull() ?: return false
+    if (!url.isHttps || url.username.isNotBlank() || url.password.isNotBlank() || url.query != null) return false
+    return connectionStatus.isBlank() || connectionStatus.startsWith("GET /models: HTTP 2")
+}
+
+/** Mode and transition wording for the status line; blank when idle and nothing needs saying. */
+internal fun captureStatusLine(mode: CaptureMode?, transitioning: Boolean, commandNote: String): String = when {
+    mode == null -> if (commandNote.startsWith("Правка записана")) commandNote else ""
+    transitioning && mode == CaptureMode.DICTATION -> "Останавливаю диктовку…"
+    transitioning -> "Завершаю правку…"
+    mode == CaptureMode.COMMAND -> if (commandNote.startsWith("Правка записана")) commandNote else "Правка: говори и заверши кнопкой «Дать правку»"
+    else -> ""
 }
 
 @Composable private fun Notice(vm: AuthorViewModel) { Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) { Text(vm.error, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall); IconButton(onClick = vm::clearError) { Text("×") } } }

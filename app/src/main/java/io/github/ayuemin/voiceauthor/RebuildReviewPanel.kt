@@ -31,6 +31,9 @@ import androidx.compose.ui.unit.dp
  * - [onAnswerQuestion] — an answer text for the currently selected question.
  * - [onDeferQuestion] — "Оставить как есть": the question stays open/deferred without an answer.
  * - [onVoiceAnswer] — optional dictation entry point for the current question's answer.
+ *
+ * Test tags pinpoint the interactive nodes: the header status label, the question counter, the
+ * current question status, and the voice entry button (exactly one node per tag).
  */
 @Composable
 internal fun RebuildReviewPanel(
@@ -61,7 +64,11 @@ internal fun RebuildReviewPanel(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Text(rebuildStatusLabel(attempt.status), style = MaterialTheme.typography.labelMedium)
+            Text(
+                rebuildStatusLabel(attempt.status),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.testTag("rebuild-status")
+            )
         }
 
         if (!pending) {
@@ -204,12 +211,21 @@ private fun QuestionSection(
         )
         return
     }
-    var selectedId by rememberSaveable(attemptId) { mutableStateOf("") }
+    var selectedId by rememberSaveable(attemptId) { mutableStateOf(questions.first().id) }
     // Draft answers survive rotation and IME-driven recreation, one entry per visible question.
     val drafts: SnapshotStateMap<String, String> = rememberSaveable(
         attemptId,
         saver = DraftAnswersSaver
     ) { mutableStateMapOf() }
+    // Auto-scroll runs in a side effect: mutating even saveable state during composition would
+    // throw away the draft entries remembered above.
+    LaunchedEffect(attemptId, questions.size) {
+        val known = questions.map { it.id }.toSet()
+        drafts.keys.retainAll(known)
+        if (questions.none { it.id == selectedId }) {
+            selectedId = questions.first().id
+        }
+    }
     val index = questions.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 } ?: 0
     val question = questions[index]
     val draft = drafts[question.id].orEmpty()
@@ -226,13 +242,17 @@ private fun QuestionSection(
                     style = MaterialTheme.typography.labelMedium,
                     modifier = Modifier.weight(1f).testTag("rebuild-question-counter")
                 )
-                if (question.status == RebuildQuestionStatus.Deferred) {
-                    Text(
-                        "Отложен",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    when (question.status) {
+                        RebuildQuestionStatus.Answered -> "Отвечен"
+                        RebuildQuestionStatus.Deferred -> "Отложен"
+                        RebuildQuestionStatus.Dismissed -> "Снят"
+                        RebuildQuestionStatus.Open -> "Без ответа"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("rebuild-question-status")
+                )
             }
             Text(question.text, style = MaterialTheme.typography.bodyMedium)
             question.entity?.let {
@@ -261,12 +281,17 @@ private fun QuestionSection(
                     enabled = draft.isNotBlank(),
                     modifier = Modifier.testTag("rebuild-question-submit")
                 ) { Text("Ответить") }
-                if (onVoiceAnswer != null) {
-                    IconButton(
-                        onClick = { onVoiceAnswer(question) },
-                        modifier = Modifier.semantics { contentDescription = "Голосовой ответ" }
+                val voice = onVoiceAnswer
+                if (voice != null) {
+                    // Separate node from the IconButton so the tag resolves to exactly one node.
+                    Box(
+                        Modifier.semantics { contentDescription = "Голосовой ответ" }
                             .testTag("rebuild-question-voice")
-                    ) { WorkspaceGlyph(WorkspaceIcon.Mic) }
+                    ) {
+                        IconButton(onClick = { voice(question) }) {
+                            WorkspaceGlyph(WorkspaceIcon.Mic)
+                        }
+                    }
                 }
                 Spacer(Modifier.weight(1f))
             }

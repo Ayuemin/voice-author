@@ -4,11 +4,17 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
+/**
+ * The command button is offered only where a voice edit could be sent at all; a configured HTTPS
+ * endpoint with an unverified connection stays usable, a failed check or a non-HTTPS one does not.
+ */
 @RunWith(AndroidJUnit4::class)
 class EditorFlowTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
@@ -18,6 +24,9 @@ class EditorFlowTest {
         compose.onNodeWithContentDescription("Открыть боковую панель").assertDoesNotExist()
         val tools = listOf("Обработать текст", "Форматирование", "Замечания", "Новая строка", "Новый абзац")
             .map { compose.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot }
+        // The voice group is two labelled buttons; the first is article dictation.
+        compose.onNodeWithContentDescription("Диктовать").assertExists()
+        compose.onNodeWithContentDescription("Дать правку").assertExists()
         val record = compose.onNodeWithTag("record").fetchSemanticsNode().boundsInRoot
         assertTrue("Editing controls must stay together on the left", tools.zipWithNext().all { (left, right) -> left.right <= right.left })
         val minGapPx = 15.5f * compose.activity.resources.displayMetrics.density
@@ -46,6 +55,8 @@ class EditorFlowTest {
         compose.onNodeWithText("Отмена").performClick()
         compose.onNodeWithContentDescription("Чтение").performClick()
         compose.onNodeWithTag("reading").assertExists()
+        // Reading is not an editing mode: dictation cannot start from the toolbar there.
+        compose.onNodeWithTag("record").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Меню").performClick()
         compose.onNodeWithText("Экспорт статьи").assertExists()
         compose.onNodeWithText("Форматирование").assertDoesNotExist()
@@ -135,5 +146,35 @@ class EditorFlowTest {
         compose.onNodeWithText("Параметры экспорта").assertIsDisplayed()
         compose.onNodeWithText("Сохранять авторские пометки").assertIsDisplayed()
         compose.onNodeWithText("Сохранить Markdown").assertDoesNotExist()
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+class CommandAvailabilityTest {
+    @Test fun requiresHttpsAndAFailedCheckWithdrawsTheCommand() {
+        assertTrue(commandEndpointReady("https://host/v1", ""))
+        assertTrue(commandEndpointReady("https://host/v1", "GET /models: HTTP 200. Это не проверка качества корректора."))
+        assertFalse(commandEndpointReady("https://host/v1", "Проверка не удалась. Нужны HTTPS и рабочий endpoint."))
+        assertFalse(commandEndpointReady("http://host/v1", ""))
+        assertFalse(commandEndpointReady("", ""))
+        assertFalse(commandEndpointReady("https://user:pass@host/v1", ""))
+    }
+
+    // The published draft keeps its explicit range only while it still fits the canonical text.
+    @Test fun commandDraftTargetIsDroppedWhenItNoLongerFits() {
+        val text = "Первый абзац текста."
+        val draft = CommandDraft("сделай короче", 0, 6)
+        assertEquals(EditorTarget(0, 6, "Первый"), draft.explicitTarget("doc", 2, text))
+        assertEquals(null, CommandDraft("сделай короче", null, null).explicitTarget("doc", 2, text))
+        assertEquals(null, draft.explicitTarget("doc", 2, "Пять"))
+        assertEquals(null, CommandDraft("сделай короче", 3, 3).explicitTarget("doc", 2, text))
+    }
+
+    @Test fun statusLineNamesTheModeWithoutClaimingASentCommand() {
+        assertTrue(captureStatusLine(CaptureMode.COMMAND, false, "").startsWith("Правка:"))
+        assertTrue(captureStatusLine(CaptureMode.COMMAND, true, "").contains("Завершаю"))
+        assertFalse(captureStatusLine(CaptureMode.DICTATION, false, "Недоступно: нужны настройка правки и сеть").contains("Недоступно"))
+        assertTrue(captureStatusLine(CaptureMode.DICTATION, true, "").contains("Останавливаю"))
+        assertTrue(captureStatusLine(null, false, "").isEmpty())
     }
 }

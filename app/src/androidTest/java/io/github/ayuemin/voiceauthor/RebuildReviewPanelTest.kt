@@ -115,7 +115,8 @@ class RebuildReviewPanelTest {
         // Deferred questions stay visible in the open/deferred navigation.
         compose.onNodeWithText("Дальше").performClick()
         compose.onNodeWithTag("rebuild-question-counter").assertTextEquals("2 из 2")
-        compose.onNodeWithText("Отложен").assertExists()
+        compose.onNodeWithText("О чём b?").assertExists()
+        compose.onNodeWithTag("rebuild-question-status").assertTextEquals("Отложен")
         compose.onNodeWithTag("rebuild-question-voice").performClick()
         assertEquals("b", voiced)
         compose.onNodeWithTag("rebuild-question-answer").performTextInput("второй")
@@ -142,7 +143,8 @@ class RebuildReviewPanelTest {
                 )
             }
         }
-        compose.onNodeWithText("Не применено").assertExists()
+        // The status appears in the header and in the terminal note; pin the header node.
+        compose.onNodeWithTag("rebuild-status").assertTextEquals("Не применено")
         compose.onNodeWithText("передумал").assertExists()
         compose.onNodeWithTag("rebuild-apply").assertDoesNotExist()
         compose.onNodeWithTag("rebuild-decline").assertDoesNotExist()
