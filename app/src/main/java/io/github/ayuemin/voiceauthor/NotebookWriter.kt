@@ -229,7 +229,8 @@ class NotebookWriter(private val sink: (NotebookSnapshot) -> Unit) : AutoCloseab
     override fun close() {
         synchronized(state) {
             closed = true
-            while (pending > 0) state.wait()
+            // Kotlin's Any hides the JVM monitor methods, so call them through java.lang.Object.
+            while (pending > 0) (state as java.lang.Object).wait()
         }
     }
 
@@ -243,7 +244,7 @@ class NotebookWriter(private val sink: (NotebookSnapshot) -> Unit) : AutoCloseab
         pending--
         if (pending == 0) {
             idle.complete(Unit)
-            state.notifyAll()
+            (state as java.lang.Object).notifyAll()
         }
     }
 }
